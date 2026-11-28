@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="style.css">
+<style>
+body{width:300px;margin:0;padding:6px 4px 2px}
+.card{margin:26px 8px 10px;padding:22px 12px 12px}
+#st{text-align:center;margin:0 0 10px;font-size:15px}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.g button,.w{width:100%}
+.w{margin-top:6px}
+h3{font:700 10px var(--hd);letter-spacing:2px;color:var(--mut);margin:12px 0 6px}
+</style>
+</head>
+<body>
+<div class="card"><h2>System</h2>
+  <p id="st">…</p>
+  <h3>DO NOT DISTURB</h3>
+  <div class="g">
+    <button data-m="30">30 min</button><button data-m="60">1 hour</button>
+    <button data-m="120">2 hours</button><button data-m="today">Rest of today</button>
+  </div>
+  <button class="w" id="off">Turn DND off</button>
+  <button class="w pri" id="now">Start a quest now</button>
+  <button class="w" id="greet">Show login greeting</button>
+  <button class="w" id="open">Open tracker</button>
+</div>
+<script src="popup.js"></script>
+</body>
+</html>

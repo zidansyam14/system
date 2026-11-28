@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SYSTEM NOTICE</title>
+<link rel="stylesheet" href="style.css">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center}
+.g{width:min(500px,94vw);padding:28px 20px 18px}
+.hello{font:700 20px var(--hd);letter-spacing:2px;color:#fff;text-align:center;text-shadow:0 0 10px var(--acc);margin:4px 0 2px}
+.sub{text-align:center;color:var(--mut);margin:0 0 14px}
+.lv{display:flex;align-items:center;gap:14px;margin:6px 0 4px}
+.lv .n{font:900 40px/1 var(--hd);color:#fff;text-shadow:0 0 12px var(--acc)}
+.lv .r{flex:1}
+ul.q{list-style:none;padding:0;margin:6px 0 0}
+ul.q li{padding:6px 0;border-bottom:1px solid rgba(79,209,255,.15);display:flex;gap:10px;align-items:center}
+ul.q li:last-child{border:0}
+.sec{font:700 10px var(--hd);letter-spacing:2px;color:var(--mut);margin:16px 0 4px}
+.btns{display:flex;gap:8px;margin-top:16px}
+.btns button{flex:1;padding:11px}
+</style>
+</head>
+<body>
+<div class="card g"><h2>Notice</h2><div id="gr"></div></div>
+<div id="toast"><div class="t"></div><div class="s"></div></div>
+<script src="app.js"></script>
+<script src="greet.js"></script>
+</body>
+</html>
