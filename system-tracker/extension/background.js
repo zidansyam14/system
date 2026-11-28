@@ -41,6 +41,8 @@ async function openNag() {
   if (o.nagWin) { try { await chrome.windows.get(o.nagWin); return; } catch (e) {} }
   const w = await chrome.windows.create({ url: 'nag.html', type: 'popup', focused: true, state: 'fullscreen' });
   await chrome.storage.local.set({ nagWin: w.id });
+  // some systems ignore fullscreen on create: ask again once the window exists
+  setTimeout(() => chrome.windows.update(w.id, { state: 'fullscreen', focused: true }, () => void chrome.runtime.lastError), 500);
 }
 async function tick() {
   const o = await state(), now = Date.now();
@@ -102,7 +104,7 @@ chrome.windows.onRemoved.addListener(async id => {
 let lastPull = 0;
 chrome.windows.onFocusChanged.addListener(async id => {
   const o = await state();
-  if (!o.nagWin || !o.cfg.nagStrict || id === o.nagWin || Date.now() - lastPull < 800) return;
+  if (!o.nagWin || !o.cfg.nagStrict || id === o.nagWin || Date.now() - lastPull < 100) return;
   lastPull = Date.now();
-  try { await chrome.windows.update(o.nagWin, { focused: true, state: 'fullscreen' }); } catch (e) {}
+  try { await chrome.windows.update(o.nagWin, { focused: true, state: 'fullscreen', drawAttention: true }); } catch (e) {}
 });

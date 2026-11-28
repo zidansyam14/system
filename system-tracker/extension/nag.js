@@ -23,7 +23,8 @@ function q() {
       ${snoozed ? '' : '<button class="sm" id="b_snooze">Snooze 10 min</button>'}
       <button class="sm" id="b_skip" style="color:var(--bad);border-color:var(--bad)">Skip (−20 XP)</button>
     </div>
-    <p class="reward">Reward: +15 XP</p>`;
+    <p class="reward">Reward: +15 XP</p>
+    <p class="muted" style="margin:4px 0 0">Emergency exit: Ctrl + Shift + X (counts as skip)</p>`;
   document.getElementById('b_main').onclick = main;
   document.getElementById('b_done').onclick = () => resolve('done');
   const sz = document.getElementById('b_snooze'); if (sz) sz.onclick = () => resolve('snooze');
@@ -57,9 +58,28 @@ async function resolve(r) {
   window.close();
 }
 document.addEventListener('keydown', e => {
+  if (e.ctrlKey && e.shiftKey && e.code === 'KeyX') { e.preventDefault(); resolve('skip'); return; } // emergency exit
   if (e.code === 'Space') { e.preventDefault(); main(); }
   if (e.key === 'Enter') { const b = document.getElementById('b_done'); if (b && !b.disabled) resolve('done'); }
 });
 setInterval(() => { if (!TIMED && count >= GOAL) q(); }, 500); // unlocks Done once the minimum time passes
+/* keep the quest window fullscreen, and (strict mode) in front, until it's resolved */
+let myWin = null;
+function enforce() {
+  if (myWin === null || closing) return;
+  try {
+    chrome.windows.get(myWin, w => {
+      if (chrome.runtime.lastError || !w || closing) return;
+      const upd = {};
+      if (w.state !== 'fullscreen') upd.state = 'fullscreen';
+      if (S.settings.nagStrict && !w.focused) { upd.focused = true; upd.drawAttention = true; }
+      if (Object.keys(upd).length) chrome.windows.update(myWin, upd, () => void chrome.runtime.lastError);
+    });
+  } catch (e) {}
+}
+try { chrome.windows.getCurrent(w => { myWin = w.id; enforce(); setTimeout(enforce, 400); }); } catch (e) {}
+setInterval(enforce, S.settings.nagStrict ? 250 : 1500);   // strict: check 4x per second
+window.addEventListener('blur', enforce);                  // react the moment focus leaves
+document.addEventListener('visibilitychange', enforce);
 try { chrome.storage.local.get('snoozed', o => { snoozed = !!o.snoozed; q(); }); } catch (e) {}
 q();
