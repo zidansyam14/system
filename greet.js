@@ -21,9 +21,10 @@ function drawGreet() {
   else if (alarm.dndUntil > Date.now()) nag = 'Do Not Disturb until ' + fmt(alarm.dndUntil) + '.';
   else if (alarm.next) nag = 'Next surprise quest around <b>' + (new Date(alarm.next).toDateString() === now.toDateString() ? '' : 'tomorrow ') + fmt(alarm.next) + '</b>.';
   el.innerHTML = `
-    <p class="hello">${hi}, ${esc(s.name || 'Player')}.</p>
+    <p class="sub" style="margin:0 0 2px;letter-spacing:2px">[SYSTEM] PLAYER LOGIN DETECTED.</p>
+    <p class="hello">Greetings, Player${s.name && s.name !== 'Player' ? ' ' + esc(s.name) : ''}.</p>
     ${tn ? `<p class="sub" style="margin-top:-2px">「${esc(tn)}」${JOBS[s.job] ? ' · ' + JOBS[s.job].name : ''}</p>` : (JOBS[s.job] ? `<p class="sub" style="margin-top:-2px">${JOBS[s.job].name}</p>` : '')}
-    <p class="sub">The System has detected your login.</p>
+    <p class="sub">${perfect(d) ? 'Daily Quest: all objectives cleared.' : 'Daily Quest: ' + remainingGoals(d) + ' objective' + (remainingGoals(d) === 1 ? '' : 's') + ' remaining.'}</p>
     <div class="lv"><div class="n">${xi.lv}</div><div class="r"><div class="kv"><span>Rank</span> ${rank(xi.lv)} · <span>Streak</span> ${st} day${st === 1 ? '' : 's'} · <span>Shields</span> ${G.shields}</div>
       <div class="bar"><i style="width:${xi.cur / xi.need * 100}%"></i></div><div class="muted">${xi.cur} / ${xi.need} XP to level ${xi.lv + 1}</div></div></div>
     ${yline ? `<p style="margin:10px 0 0">${yline}</p>` : ''}
@@ -43,7 +44,10 @@ function drawGreet() {
   document.getElementById('g_open').onclick = () => { if (!extSend({ type: 'openTracker' })) window.open('index.html'); closeMe(); };
 }
 function closeMe() { extSend({ type: 'closeMe' }); setTimeout(() => window.close(), 300); }
-render = drawGreet;                       // app.js calls render() after a sync pulls new data
-extSend({ type: 'status' }, o => { alarm = o || {}; drawGreet(); });
+render = drawGreet;
+let spoke = false;
+function greetVoice() { if (spoke) return; spoke = true; setTimeout(() => speak(greetParts(derive())), 600); }                       // app.js calls render() after a sync pulls new data
+extSend({ type: 'status' }, o => { alarm = o || {}; drawGreet(); greetVoice(); });
+if (!IS_EXT) greetVoice();
 document.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') closeMe(); });
 drawGreet();

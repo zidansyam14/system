@@ -32,6 +32,9 @@ Open the website in Chrome on your phone → ⋮ menu → Add to Home screen / I
 - Camera rep counter (off by default): counts push-ups, squats and sit-ups in surprise quests with your webcam. Side view works best.
 - Photo Appraisal (off by default): send a meal photo to your AI provider.
 
+## System voice
+Recorded clips in `vo/` (Gemini TTS, voice "Charon"), stitched at runtime by `vo.js`, which also adds the soft AI effect. Toggle and test in System → Optional Features → System voice.
+
 ## Sync
 Private repo `givemehell` + fine-grained token (only that repo, Contents: read and write).
 System tab → GitHub Sync. Once per browser.

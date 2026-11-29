@@ -12,4 +12,8 @@ function play(name) {
     o.connect(g); g.connect(AC.destination); o.start(T + t); o.stop(T + t + d + 0.05);
   });
 }
-chrome.runtime.onMessage.addListener(m => { if (m && m.target === 'offscreen') play(m.sound); });
+chrome.runtime.onMessage.addListener(m => {
+  if (!m || m.target !== 'offscreen') return;
+  if (m.sound) play(m.sound);
+  if (m.speak) { VO.base = m.base; VO.play(m.speak); }     // voice clips load from the website (cached for offline)
+});

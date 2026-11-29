@@ -2,7 +2,7 @@
 // All pages (tracker, quest window, greeting) load from the GitHub Pages site below,
 // so pushing to the repo updates them. Only this file and popup.* live in the extension.
 const SITE = 'https://zidansyam14.github.io/system/';
-const DEF = { lockOn: false, lockSites: [], soundOn: true, greetOn: true, nagOn: true, nagStart: '16:00', nagEnd: '21:00', nagDays: [0, 1, 2, 3, 4, 5, 6], nagMin: 45, nagMax: 90, nagWarn: true, nagStrict: true };
+const DEF = { lockOn: false, lockSites: [], soundOn: true, voiceOn: true, greetOn: true, nagOn: true, nagStart: '16:00', nagEnd: '21:00', nagDays: [0, 1, 2, 3, 4, 5, 6], nagMin: 45, nagMax: 90, nagWarn: true, nagStrict: true };
 const MIN = 60000;
 const page = name => SITE + name + '?ext=' + chrome.runtime.id;
 
@@ -46,6 +46,7 @@ async function openNag() {
   await chrome.storage.local.set({ nagWin: w.id });
   startEnforce();
   playSound('alarm');
+  speak(['nag_arrived'], 2600);
 }
 // keep it fullscreen always, and (strict mode) in front, checking 4x per second
 let enfT = null;
@@ -146,14 +147,24 @@ chrome.tabs.onUpdated.addListener(async (id, info, tab) => {
 });
 
 /* ---------- sound: an offscreen page plays the alarm (pages can't autoplay sound) ---------- */
+let offscreenReady = null;
+async function ensureOffscreen() {
+  if (await chrome.offscreen.hasDocument()) return;
+  offscreenReady = offscreenReady || chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['AUDIO_PLAYBACK'], justification: 'Play quest alarms and the System voice' }).finally(() => { offscreenReady = null; });
+  await offscreenReady;
+}
 async function playSound(name) {
   const { cfg } = await state();
   if (cfg.soundOn === false) return;
+  try { await ensureOffscreen(); chrome.runtime.sendMessage({ target: 'offscreen', sound: name }).catch(() => {}); } catch (e) {}
+}
+async function speak(parts, delay) {
+  const { cfg } = await state();
+  if (cfg.voiceOn === false || !Array.isArray(parts) || !parts.length) return;
+  const clean = parts.filter(p => /^[a-z0-9_]{2,30}$/.test(p)).slice(0, 30);   // clip names only
   try {
-    if (!(await chrome.offscreen.hasDocument())) {
-      await chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['AUDIO_PLAYBACK'], justification: 'Play the surprise quest alarm sound' });
-    }
-    chrome.runtime.sendMessage({ target: 'offscreen', sound: name }).catch(() => {});
+    await ensureOffscreen();
+    setTimeout(() => chrome.runtime.sendMessage({ target: 'offscreen', speak: clean, base: SITE + 'vo/' }).catch(() => {}), Math.min(+delay || 0, 5000));
   } catch (e) {}
 }
 
@@ -178,6 +189,7 @@ async function handle(msg, sender) {
     case 'closeMe': if (winId !== null) chrome.windows.remove(winId).catch(() => {}); break;
     case 'dnd': await chrome.storage.local.set({ dndUntil: msg.until || 0 }); if (!msg.until) await schedule(now); break;
     case 'nagNow': await openNag(); break;
+    case 'speak': await speak(msg.parts, msg.delay); break;
     case 'greet': await openGreet(); break;
     case 'openTracker': await chrome.tabs.create({ url: page('index.html') }); break;
   }

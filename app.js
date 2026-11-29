@@ -4,7 +4,7 @@ const DEF = {
   settings: { sodiumMax: 2000, potassiumMin: 3510, potassiumMax: 5000, sugarMax: 50, bodyWeight: 60, proteinPerKg: 1.6, waterGoal: 2000, glass: 250, bedtime: '22:30', mealGap: 3, wdays: [1, 3, 5], name: 'Player',
     nagOn: true, nagStart: '16:00', nagEnd: '21:00', nagDays: [0, 1, 2, 3, 4, 5, 6], nagMin: 45, nagMax: 90, nagWarn: true, nagStrict: true, greetOn: true,
     nagEx: ['push', 'situp', 'squat', 'plank'], nagReps: { push: 10, situp: 15, squat: 15, plank: 30 },
-    lockOn: true, lockSites: ['roblox.com'], soundOn: true, camOn: false, photoOn: false, job: '', title: '' },
+    lockOn: true, lockSites: ['roblox.com'], soundOn: true, voiceOn: true, camOn: false, photoOn: false, job: '', title: '' },
   habits: [
     { id: 'face', name: 'Facial massage' },
     { id: 'apple', name: '1 apple a day' },
@@ -87,7 +87,7 @@ function extSend(msg, cb) {
 }
 let lastCfg = '';
 function pushCfg() {
-  const s = S.settings, cfg = { nagOn: s.nagOn, nagStart: s.nagStart, nagEnd: s.nagEnd, nagDays: s.nagDays, nagMin: s.nagMin, nagMax: s.nagMax, nagWarn: s.nagWarn, nagStrict: s.nagStrict, greetOn: s.greetOn, lockOn: s.lockOn, lockSites: s.lockSites, soundOn: s.soundOn };
+  const s = S.settings, cfg = { nagOn: s.nagOn, nagStart: s.nagStart, nagEnd: s.nagEnd, nagDays: s.nagDays, nagMin: s.nagMin, nagMax: s.nagMax, nagWarn: s.nagWarn, nagStrict: s.nagStrict, greetOn: s.greetOn, lockOn: s.lockOn, lockSites: s.lockSites, soundOn: s.soundOn, voiceOn: s.voiceOn };
   const j = JSON.stringify(cfg);
   if (j !== lastCfg && extSend({ type: 'cfg', cfg })) lastCfg = j;
 }
@@ -299,7 +299,7 @@ function penClear() {
   d.pen = { done: true, t: Date.now(), tier: R.pen }; d.u = Date.now();
   for (const i in PQ) delete PQ[i];
   save();
-  toast('PENALTY CLEARED', 'FATIGUED removed. Full XP restored.', 'ding');
+  toast('PENALTY CLEARED', 'FATIGUED removed. Full XP restored.', 'ding', ['pen_cleared']);
   render(); pushLock();
 }
 
@@ -327,15 +327,36 @@ function sfx(name) {
   } catch (e) {}
 }
 
+/* ---------- System voice ---------- */
+// Through the extension when it's there (it may speak without a click); otherwise play in this page.
+function speak(parts, delay) {
+  if (S.settings.voiceOn === false || !parts || !parts.length) return;
+  if (IS_EXT && extSend({ type: 'speak', parts, delay: delay || 0 })) return;
+  if (typeof VO !== 'undefined') setTimeout(() => VO.play(parts), delay || 0);
+}
+function remainingGoals(d) { return touched(d) ? checks(d).filter(x => !x).length : S.habits.length + 5; }
+function greetParts(G) {                      // what the System says at login
+  const d = peek(G.today), p = ['sys_login', 'greet_name'];
+  if (G.fatigued) { p.push('pen_active', 'pen_fatigued'); if (S.settings.lockOn && S.settings.lockSites.length) p.push('lock_notice'); }
+  if (perfect(d)) p.push('dq_complete');
+  else { const n = remainingGoals(d); if (n === 1) p.push('dq_label', 'dq_one'); else if (n >= 2 && n <= 20) p.push('dq_label', 'num_' + n, 'dq_remaining'); }
+  if (parse(G.today).getDay() === 1) p.push('boss_new', 'boss_' + G.week.boss.id);
+  if (G.streak >= 2 && G.streak <= 20) p.push('streak_label', 'num_' + G.streak, 'streak_days');
+  if (!perfect(d) && G.streak > 0 && new Date().getHours() >= 18) p.push('streak_alert');
+  p.push(isWday(G.today) ? 'train_today' : 'rest_today', 'end_ready');
+  return p;
+}
+function testVoice() { const was = S.settings.voiceOn; S.settings.voiceOn = true; speak(greetParts(derive())); S.settings.voiceOn = was; }
+
 /* ---------- popups, one after another ---------- */
 const TQ = []; let tBusy = false;
-function toast(t, sub, snd) { TQ.push([t, sub, snd]); if (!tBusy) nextToast(); }
+function toast(t, sub, snd, voice) { TQ.push([t, sub, snd, voice]); if (!tBusy) nextToast(); }
 function nextToast() {
   const m = TQ.shift(), el = $('#toast');
   if (!m || !el) { tBusy = false; TQ.length = 0; return; }
   tBusy = true;
   el.querySelector('.t').textContent = m[0]; el.querySelector('.s').textContent = m[1] || '';
-  el.classList.add('on'); if (m[2]) sfx(m[2]);
+  el.classList.add('on'); if (m[2]) sfx(m[2]); if (m[3]) speak(m[3], 350);
   setTimeout(() => { el.classList.remove('on'); setTimeout(nextToast, 350); }, 2600);
 }
 function events() {
@@ -344,12 +365,12 @@ function events() {
   let changed = false;
   if (R.lvl.lv > (S.seenLv || 1)) {
     S.seenLv = R.lvl.lv; changed = true;
-    toast('LEVEL UP!', 'You are now level ' + R.lvl.lv + '.' + (R.lvl.lv >= 10 && !S.settings.job ? ' Choose your job class in Status.' : ''), 'levelup');
+    toast('LEVEL UP!', 'You are now level ' + R.lvl.lv + '.' + (R.lvl.lv >= 10 && !S.settings.job ? ' Choose your job class in Status.' : ''), 'levelup', R.lvl.lv >= 10 && !S.settings.job ? ['level_up', 'job_ready'] : ['level_up']);
   } else if (R.lvl.lv < (S.seenLv || 1)) { S.seenLv = R.lvl.lv; changed = true; }
-  if (perfect(peek(today)) && S.qdone !== today) { S.qdone = today; changed = true; toast('QUEST COMPLETE', 'Daily quest cleared. +30 bonus XP', 'ding'); }
-  if (R.week.val >= R.week.boss.goal && S.seenBoss !== wk) { S.seenBoss = wk; changed = true; toast('BOSS DEFEATED', R.week.boss.name + ' has fallen. +' + BOSS_XP + ' XP', 'levelup'); }
+  if (perfect(peek(today)) && S.qdone !== today) { S.qdone = today; changed = true; toast('QUEST COMPLETE', 'Daily quest cleared. +30 bonus XP', 'ding', ['dq_complete']); }
+  if (R.week.val >= R.week.boss.goal && S.seenBoss !== wk) { S.seenBoss = wk; changed = true; toast('BOSS DEFEATED', R.week.boss.name + ' has fallen. +' + BOSS_XP + ' XP', 'levelup', ['boss_defeated']); }
   const fresh = R.titles.filter(id => !S.seenT.includes(id));
-  if (fresh.length) { S.seenT.push(...fresh); changed = true; toast('TITLE UNLOCKED', fresh.map(titleName).join(' · '), 'ding'); }
+  if (fresh.length) { S.seenT.push(...fresh); changed = true; toast('TITLE UNLOCKED', fresh.map(titleName).join(' · '), 'ding', ['title_unlocked']); }
   if (changed) save();
   pushLock();
 }
@@ -697,6 +718,7 @@ function rSettings() {
   </div>
   <div class="card"><h2>Optional Features</h2><table>
     <tr><td>Sound effects<div class="muted">Dings for quests, level ups and bosses, plus the surprise-quest alarm</div></td><td><input type="checkbox" ${s.soundOn ? 'checked' : ''} data-change="setB('soundOn')"></td></tr>
+    <tr><td>System voice<div class="muted">Spoken login greeting, surprise quest alert and event announcements</div></td><td><input type="checkbox" ${s.voiceOn ? 'checked' : ''} data-change="setB('voiceOn')"> <button class="sm" data-click="testVoice()">Test</button></td></tr>
     <tr><td>Camera rep counter<div class="muted">Surprise quests can count push-ups, squats and sit-ups with your webcam. Video never leaves your device. First use needs internet.</div></td><td><input type="checkbox" ${s.camOn ? 'checked' : ''} data-change="setB('camOn')"></td></tr>
     <tr><td>Photo Appraisal<div class="muted">Take a meal photo for the AI to estimate. The photo is sent to your AI provider.</div></td><td><input type="checkbox" ${s.photoOn ? 'checked' : ''} data-change="setB('photoOn')"></td></tr>
   </table></div>
