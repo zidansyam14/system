@@ -106,6 +106,8 @@ chrome.windows.onFocusChanged.addListener(async id => {
   if (o.nagWin && o.cfg.nagStrict && id !== o.nagWin) enforce();
 });
 chrome.windows.onRemoved.addListener(async id => {   // closed with X: strict brings it back in 2 min
+  const { greetWin } = await chrome.storage.local.get('greetWin');
+  if (id === greetWin) { await chrome.storage.local.set({ greetWin: null }); stopVoice(); return; }
   const o = await state();
   if (id !== o.nagWin) return;
   await chrome.storage.local.set({ nagWin: null });
@@ -116,7 +118,8 @@ chrome.windows.onRemoved.addListener(async id => {   // closed with X: strict br
 async function openGreet() {
   const { cfg } = await state();
   if (cfg.overlayOn && await tryOverlay('greet.html', false, false)) return;
-  await chrome.windows.create({ url: page('greet.html'), type: 'popup', width: 560, height: 800, focused: true });
+  const w = await chrome.windows.create({ url: page('greet.html'), type: 'popup', width: 560, height: 800, focused: true });
+  await chrome.storage.local.set({ greetWin: w.id });
 }
 
 /* ---------- every minute ---------- */
@@ -216,13 +219,19 @@ async function playSound(name) {
   if (cfg.soundOn === false) return;
   try { await ensureOffscreen(); chrome.runtime.sendMessage({ target: 'offscreen', sound: name }).catch(() => {}); } catch (e) {}
 }
+let speakT = null;
+async function stopVoice() {
+  clearTimeout(speakT); speakT = null;
+  try { if (await chrome.offscreen.hasDocument()) chrome.runtime.sendMessage({ target: 'offscreen', stop: true }).catch(() => {}); } catch (e) {}
+}
 async function speak(parts, delay) {
   const { cfg } = await state();
   if (cfg.voiceOn === false || !Array.isArray(parts) || !parts.length) return;
   const clean = parts.filter(p => /^[a-z0-9_]{2,30}$/.test(p)).slice(0, 30);   // clip names only
   try {
     await ensureOffscreen();
-    setTimeout(() => chrome.runtime.sendMessage({ target: 'offscreen', speak: clean, base: SITE + 'vo/' }).catch(() => {}), Math.min(+delay || 0, 5000));
+    clearTimeout(speakT);
+    speakT = setTimeout(() => { speakT = null; chrome.runtime.sendMessage({ target: 'offscreen', speak: clean, base: SITE + 'vo/' }).catch(() => {}); }, Math.min(+delay || 0, 5000));
   } catch (e) {}
 }
 
@@ -246,7 +255,8 @@ async function handle(msg, sender) {
       await chrome.storage.local.set({ nagWin: null, nagOv: null, snoozed: true, next: now + 10 * MIN, warned: true });
       await closeHere();
       break;
-    case 'closeOverlay': if (tabId !== null) await removeOverlay(tabId); break;
+    case 'closeOverlay': stopVoice(); if (tabId !== null) await removeOverlay(tabId); break;
+    case 'stopVoice': await stopVoice(); break;
     // overlays can't read the site's own storage (Chrome keeps it separate inside other websites),
     // so the tracker leaves a copy here, and changes made in an overlay wait here until the tracker takes them back
     case 'snap': if (msg.S && msg.S.days) await chrome.storage.local.set({ snap: msg.S }); break;
@@ -261,7 +271,7 @@ async function handle(msg, sender) {
     }
     case 'takePending': { const { pend } = await chrome.storage.local.get('pend'); await chrome.storage.local.set({ pend: {} }); return { pend: pend || null }; }
     case 'lockState': await chrome.storage.local.set({ lockActive: !!msg.active }); break;
-    case 'closeMe': await closeHere(); break;
+    case 'closeMe': stopVoice(); await closeHere(); break;
     case 'dnd': await chrome.storage.local.set({ dndUntil: msg.until || 0 }); if (!msg.until) await schedule(now); break;
     case 'nagNow': await openNag(); break;
     case 'speak': await speak(msg.parts, msg.delay); break;

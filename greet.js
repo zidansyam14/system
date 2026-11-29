@@ -45,6 +45,7 @@ function drawGreet() {
 }
 function closeMe() { if (OVERLAY) { extSend({ type: 'closeOverlay' }); return; } extSend({ type: 'closeMe' }); setTimeout(() => window.close(), 300); }
 render = drawGreet;
+window.addEventListener('pagehide', () => { extSend({ type: 'stopVoice' }); if (typeof VO !== 'undefined') VO.stop(); });
 let spoke = false;
 function greetVoice() { if (spoke) return; spoke = true; setTimeout(() => speak(greetParts(derive())), 600); }                       // app.js calls render() after a sync pulls new data
 READY.then(() => {

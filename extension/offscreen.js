@@ -14,6 +14,7 @@ function play(name) {
 }
 chrome.runtime.onMessage.addListener(m => {
   if (!m || m.target !== 'offscreen') return;
+  if (m.stop) { VO.stop(); return; }                      // greeting closed: cut the voice
   if (m.sound) play(m.sound);
   if (m.speak) { VO.base = m.base; VO.play(m.speak); }     // voice clips load from the website (cached for offline)
 });
