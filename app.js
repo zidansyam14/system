@@ -247,11 +247,13 @@ function rWorkout() {
     const lvIdx = Math.min(S.levels[id], L.lv.length - 1), [lo, hi] = RANGE[L.unit];
     const log = d.wo[id] || { lv: lvIdx, sets: ['', '', ''] };
     const lv = log.lv;
+    const done = (d.wo.cleared || []).filter(c => c.id === id);
     const ready = log.sets.every(v => +v >= hi) && lv === S.levels[id] && lv < L.lv.length - 1;
     return `<div class="ex">
       <div class="hd"><span class="tag">${L.name}</span><span class="name">${esc(L.lv[lv])}</span>
         <span class="muted" style="margin-left:auto">Lv ${lv + 1}/${L.lv.length}</span>
         <button class="sm" data-click="lvl('${id}',-1)" title="Easier">−</button><button class="sm" data-click="lvl('${id}',1)" title="Harder">+</button></div>
+      ${done.map(c => `<div class="muted" style="margin-top:6px">✓ Cleared today: ${esc(L.lv[c.lv])} · ${c.sets.map(v => v || '–').join(' / ')}</div>`).join('')}
       <div class="lvls">${L.lv.map((_, i) => `<i class="${i <= lv ? 'on' : ''}"></i>`).join('')}</div>
       <div class="sets">${[0, 1, 2].map(i => `<input type="number" min="0" placeholder="#${i + 1}" value="${log.sets[i]}" data-change="setRep('${id}',${i},this.value)">`).join('')}
         <span class="muted">${lo}–${hi} ${L.unit}</span></div>
@@ -285,9 +287,17 @@ function lvl(id, n) {
   const L = LADDERS[id], d = day(); d.wo = d.wo || {};
   S.levels[id] = Math.max(0, Math.min(L.lv.length - 1, S.levels[id] + n));
   if (S.levels[id] > (S.maxLv[id] || 0)) { S.maxLv[id] = S.levels[id]; setTimeout(() => toast('SKILL LEVEL UP', L.name + ': ' + L.lv[S.levels[id]] + ' (+100 XP)'), 50); }
-  if (!d.wo[id] || d.wo[id].sets.every(v => v === '')) d.wo[id] = { lv: S.levels[id], sets: ['', '', ''] };
-  else if (n > 0 && d.wo[id].lv < S.levels[id]) { /* keep today's log at the old level */ }
-  else d.wo[id].lv = S.levels[id];
+  const log = d.wo[id], filled = log && log.sets.some(v => v !== '');
+  d.wo.cleared = d.wo.cleared || [];
+  if (filled && log.lv !== S.levels[id]) {
+    // sets already done at the old level: keep them as "cleared today", start the new level fresh
+    d.wo.cleared.push({ id, lv: log.lv, sets: log.sets.slice() });
+    d.wo[id] = { lv: S.levels[id], sets: ['', '', ''] };
+  } else if (!filled) {
+    // pressed + by mistake and came back with −: bring those sets back
+    const i = d.wo.cleared.map(c => c.id === id && c.lv === S.levels[id]).lastIndexOf(true);
+    d.wo[id] = i >= 0 ? { lv: S.levels[id], sets: d.wo.cleared.splice(i, 1)[0].sets } : { lv: S.levels[id], sets: ['', '', ''] };
+  }
   save('ds'); render();
 }
 function finish() { const d = day(); d.wo = d.wo || {}; d.wo.done = !d.wo.done; save('d'); render(); }
@@ -374,9 +384,14 @@ function rProgress() {
   const totalWo = Object.values(S.days).filter(d => d.wo && d.wo.done).length;
   const perf30 = k30.filter(k => perfect(peek(k))).length;
   const hist = id => {
-    const rows = Object.keys(S.days).sort().filter(k => S.days[k].wo && S.days[k].wo[id] && S.days[k].wo[id].sets.some(v => v !== '')).slice(-1)[0];
+    const pick = w => {
+      if (!w) return null;
+      if (w[id] && w[id].sets.some(v => v !== '')) return w[id];
+      const c = (w.cleared || []).filter(x => x.id === id); return c.length ? c[c.length - 1] : null;
+    };
+    const rows = Object.keys(S.days).sort().filter(k => pick(S.days[k].wo)).slice(-1)[0];
     if (!rows) return '<span class="muted">not logged</span>';
-    const l = S.days[rows].wo[id];
+    const l = pick(S.days[rows].wo);
     return `${l.sets.map(v => v || '–').join(' / ')} <span class="muted">(Lv ${l.lv + 1}, ${parse(rows).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })})</span>`;
   };
   const xi = lvInfo(totalXP()), A = attrs();
