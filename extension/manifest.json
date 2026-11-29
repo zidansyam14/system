@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SYSTEM Tracker",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Surprise workout quests, login greeting and Do Not Disturb for the SYSTEM tracker site.",
   "permissions": ["alarms", "storage", "notifications"],
   "background": { "service_worker": "background.js" },
