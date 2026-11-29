@@ -7,6 +7,8 @@
 <link rel="stylesheet" href="style.css">
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
+html,body{background:#03060c;color:#dcefff}
+
 body{display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
 .nag{width:min(560px,92vw);text-align:center;padding:34px 24px 22px}
 .goal{font:700 26px var(--hd);color:#fff;letter-spacing:2px;text-shadow:0 0 10px var(--acc);margin:6px 0 4px}
@@ -27,5 +29,14 @@ body{display:flex;align-items:center;justify-content:center;min-height:100vh;mar
 <script src="app.js"></script>
 <script src="cam.js"></script>
 <script src="nag.js"></script>
+<script>
+/* if style or code failed to load (slow network, GitHub still updating), show a notice and retry */
+(function () {
+  var tries = +(sessionStorage.getItem('sys-retry') || 0);
+  if (typeof S !== 'undefined' && typeof derive === 'function') { sessionStorage.removeItem('sys-retry'); return; }
+  document.body.insertAdjacentHTML('beforeend', '<p style="position:fixed;left:0;right:0;bottom:24px;text-align:center;color:#7fa3c6;font:14px system-ui">Connecting to the System' + (tries ? ' (retry ' + tries + ')' : '') + '…</p>');
+  if (tries < 10) { sessionStorage.setItem('sys-retry', tries + 1); setTimeout(function () { location.reload(); }, 3000); }
+})();
+</script>
 </body>
 </html>
