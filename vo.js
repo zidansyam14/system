@@ -40,7 +40,7 @@ const VO = (() => {
     let t = ctx.currentTime + 0.12;
     for (const [name, b] of list) {
       const s = ctx.createBufferSource(); s.buffer = b; s.playbackRate.value = RATE; s.connect(bus); s.start(t); playing.push(s);
-      t += b.duration / RATE + (isLink(name) ? 0.04 : 0.2);
+      t += b.duration / RATE + (isLink(name) ? 0.03 : 0.14);   // tighter gaps for the 1.2x clips
     }
     return list.length;
   }
