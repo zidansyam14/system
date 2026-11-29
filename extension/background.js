@@ -123,14 +123,19 @@ async function lockedSites() {
 function toLockPage(tabId, url) {
   chrome.tabs.update(tabId, { url: page('locked.html') + '&site=' + encodeURIComponent(hostOf(url)) }).catch(() => {});
 }
-async function applyLock() {
-  const sites = await lockedSites();
-  const old = await chrome.declarativeNetRequest.getDynamicRules();
-  await chrome.declarativeNetRequest.updateDynamicRules({
-    removeRuleIds: old.map(r => r.id),
-    addRules: sites.length ? [{ id: 1, priority: 1, action: { type: 'block' }, condition: { requestDomains: sites, resourceTypes: ['main_frame'] } }] : []
-  });
-  if (sites.length) (await chrome.tabs.query({})).forEach(t => { if (t.url && matches(t.url, sites)) toLockPage(t.id, t.url); });
+// several events can ask for an update at once; run them one after another so rule #1 is never added twice
+let lockQueue = Promise.resolve();
+function applyLock() { lockQueue = lockQueue.then(applyLockNow, applyLockNow); return lockQueue; }
+async function applyLockNow() {
+  try {
+    const sites = await lockedSites();
+    const old = await chrome.declarativeNetRequest.getDynamicRules();
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: [...new Set([1, ...old.map(r => r.id)])],
+      addRules: sites.length ? [{ id: 1, priority: 1, action: { type: 'block' }, condition: { requestDomains: sites, resourceTypes: ['main_frame'] } }] : []
+    });
+    if (sites.length) (await chrome.tabs.query({})).forEach(t => { if (t.url && matches(t.url, sites)) toLockPage(t.id, t.url); });
+  } catch (e) { console.warn('Lock update failed:', e && e.message); }
 }
 // a blocked page shows Chrome's error screen first; swap it for the System lock page
 chrome.tabs.onUpdated.addListener(async (id, info, tab) => {
