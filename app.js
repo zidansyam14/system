@@ -3,7 +3,8 @@ const KEY = 'progress-tracker-v1';
 const DEF = {
   settings: { sodiumMax: 2000, potassiumMin: 3510, potassiumMax: 5000, sugarMax: 50, bodyWeight: 60, proteinPerKg: 1.6, waterGoal: 2000, glass: 250, bedtime: '22:30', mealGap: 3, wdays: [1, 3, 5], name: 'Player',
     nagOn: true, nagStart: '16:00', nagEnd: '21:00', nagDays: [0, 1, 2, 3, 4, 5, 6], nagMin: 45, nagMax: 90, nagWarn: true, nagStrict: true, greetOn: true,
-    nagEx: ['push', 'situp', 'squat', 'plank'], nagReps: { push: 10, situp: 15, squat: 15, plank: 30 } },
+    nagEx: ['push', 'situp', 'squat', 'plank'], nagReps: { push: 10, situp: 15, squat: 15, plank: 30 },
+    lockOn: true, lockSites: ['roblox.com'], soundOn: true, camOn: false, photoOn: false, job: '', title: '' },
   habits: [
     { id: 'face', name: 'Facial massage' },
     { id: 'apple', name: '1 apple a day' },
@@ -25,7 +26,7 @@ const DEF = {
     { name: 'Chicken breast (100 g cooked)', na: 75, k: 255, sg: 0, pr: 31 },
     { name: 'Milk (250 ml)', na: 105, k: 350, sg: 0, pr: 8 }
   ],
-  days: {}, maxLv: null, seenLv: 1, qdone: '', su: 0
+  days: {}, maxLv: null, seenLv: 1, qdone: '', su: 0, seenT: [], seenBoss: ''
 };
 const LADDERS = {
   push:   { name: 'Push',   unit: 'reps', lv: ['Wall push-up', 'Incline push-up (hands on table)', 'Knee push-up', 'Push-up', 'Diamond push-up', 'Archer push-up', 'One-arm push-up (assisted)'] },
@@ -57,6 +58,7 @@ function pGoal() { return Math.round((+S.settings.bodyWeight || 0) * (+S.setting
 // kind: 'd' = today's day changed, 's' = settings/levels changed, undefined = other
 function save(kind, localOnly) {
   const now = Date.now();
+  DV++;
   if (kind && kind.includes('d')) { const d = S.days[cur]; if (d) d.u = now; }
   if (kind && kind.includes('s')) S.su = now;
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
@@ -85,7 +87,7 @@ function extSend(msg, cb) {
 }
 let lastCfg = '';
 function pushCfg() {
-  const s = S.settings, cfg = { nagOn: s.nagOn, nagStart: s.nagStart, nagEnd: s.nagEnd, nagDays: s.nagDays, nagMin: s.nagMin, nagMax: s.nagMax, nagWarn: s.nagWarn, nagStrict: s.nagStrict, greetOn: s.greetOn };
+  const s = S.settings, cfg = { nagOn: s.nagOn, nagStart: s.nagStart, nagEnd: s.nagEnd, nagDays: s.nagDays, nagMin: s.nagMin, nagMax: s.nagMax, nagWarn: s.nagWarn, nagStrict: s.nagStrict, greetOn: s.greetOn, lockOn: s.lockOn, lockSites: s.lockSites, soundOn: s.soundOn };
   const j = JSON.stringify(cfg);
   if (j !== lastCfg && extSend({ type: 'cfg', cfg })) lastCfg = j;
 }
@@ -128,41 +130,235 @@ function isWday(k) { return S.settings.wdays.includes(parse(k).getDay()); }
 
 /* ---------- XP / level ---------- */
 if (!S.maxLv) S.maxLv = Object.assign({}, S.levels);
-function dayXP(d) {
-  if (!d) return 0;
-  let x = touched(d) ? checks(d).filter(Boolean).length * 10 : 0;
-  if (perfect(d)) x += 30;
-  if (d.wo && d.wo.done) x += 50;
-  (d.nag || []).forEach(n => { x += n.r === 'done' ? 15 : -20; });
-  return x;
-}
 function lvXP() { let x = 0; for (const id in LADDERS) x += Math.max(0, (S.maxLv[id] || 0) - (DEF.levels[id] || 0)) * 100; return x; }
-function totalXP() { return Math.max(0, Object.values(S.days).reduce((a, d) => a + dayXP(d), 0) + lvXP()); }
-function nagReps(ex) { let n = 0; Object.values(S.days).forEach(d => (d.nag || []).forEach(g => { if (g.ex === ex && g.r === 'done') n += g.reps; })); return n; }
 function lvInfo(x) { let lv = 1, need = 100; while (x >= need) { x -= need; lv++; need = 100 + (lv - 1) * 25; } return { lv, cur: x, need }; }
 function rank(lv) { return lv < 5 ? 'E' : lv < 10 ? 'D' : lv < 20 ? 'C' : lv < 35 ? 'B' : lv < 50 ? 'A' : 'S'; }
 function cnt(f) { return Object.values(S.days).filter(f).length; }
-function attrs() {
-  const L = S.levels, wo = cnt(d => d.wo && d.wo.done);
-  return {
-    STR: 10 + (L.push + L.pull) * 3 + Math.floor(wo / 2) + Math.floor(nagReps('push') / 50),
-    AGI: 10 + (L.legs + L.glutes) * 3 + Math.floor(wo / 3),
-    END: 10 + L.core * 3 + Math.floor(wo / 2) + Math.floor(nagReps('situp') / 60),
-    VIT: 10 + cnt(d => d.water >= S.settings.waterGoal) + cnt(d => d.h && d.h.sleep),
-    INT: 10 + cnt(d => perfect(d)) * 2,
-    DIS: 10 + streak() * 2
-  };
+function nagReps(ex) { let n = 0; Object.values(S.days).forEach(d => (d.nag || []).forEach(g => { if (g.ex === ex && g.r === 'done') n += +g.reps || 0; })); return n; }
+
+/* ---------- game engine ----------
+   Everything below is worked out from the day log, so it stays correct after syncing between devices. */
+let DV = 0, DC = null;                       // DV changes whenever S changes; derive() caches on it
+const PEN = {                                 // penalty quest by size
+  1: [{ ex: 'squat', n: 10 }, { ex: 'plank', n: 20 }],
+  2: [{ ex: 'squat', n: 20 }, { ex: 'push', n: 10 }, { ex: 'plank', n: 30 }],
+  3: [{ ex: 'squat', n: 30 }, { ex: 'push', n: 15 }, { ex: 'situp', n: 15 }, { ex: 'plank', n: 45 }]
+};
+const PEN_NAME = { 1: 'Light', 2: 'Medium', 3: 'Heavy' };
+const BOSS_XP = 300;
+const BOSSES = [
+  { id: 'titan', name: 'Push-up Titan', goal: 300, unit: 'push-ups', desc: 'Log 300 push-ups this week. Training sets, surprise and penalty quests all count.', val: W => W.push },
+  { id: 'behemoth', name: 'Squat Behemoth', goal: 300, unit: 'squats', desc: 'Log 300 squats this week. Leg training sets, surprise and penalty quests all count.', val: W => W.squat },
+  { id: 'wraith', name: 'Salt Wraith', goal: 5, unit: 'days', desc: 'Stay under your sodium limit on 5 days (meals logged).', val: W => W.na },
+  { id: 'hydra', name: 'Thirst Hydra', goal: 6, unit: 'days', desc: 'Hit your water goal on 6 days.', val: W => W.water },
+  { id: 'golem', name: 'Iron Golem', goal: 3, unit: 'sessions', desc: 'Complete 3 training sessions.', val: W => W.train },
+  { id: 'fiend', name: 'Sugar Fiend', goal: 5, unit: 'days', desc: 'Stay under your added-sugar limit on 5 days (meals logged).', val: W => W.sg },
+  { id: 'colossus', name: 'Protein Colossus', goal: 4, unit: 'days', desc: 'Hit your protein goal on 4 days.', val: W => W.pr },
+  { id: 'glutton', name: 'Midnight Glutton', goal: 5, unit: 'days', desc: 'No heavy meal inside your pre-bed window on 5 days.', val: W => W.meal }
+];
+const JOBS = {
+  str: { name: 'Juggernaut', stat: 'STR', ex: ['push'], desc: 'Strength path. More push-up quests, STR grows 1.5× faster.' },
+  agi: { name: 'Phantom', stat: 'AGI', ex: ['squat'], desc: 'Agility path. More squat quests, AGI grows 1.5× faster.' },
+  end: { name: 'Sentinel', stat: 'END', ex: ['plank', 'situp'], desc: 'Endurance path. More plank and sit-up quests, END grows 1.5× faster.' }
+};
+const TITLES = [
+  { id: 'first', name: 'First Clear', req: 'Complete one daily quest', test: R => R.perfCount >= 1 },
+  { id: 'awakened', name: 'Awakened', req: 'Reach level 2', test: R => R.lvl.lv >= 2 },
+  { id: 'week', name: 'Week Warrior', req: 'Reach a 7-day streak', test: R => R.maxStreak >= 7 },
+  { id: 'iron', name: 'Iron Will', req: 'Reach a 30-day streak', test: R => R.maxStreak >= 30 },
+  { id: 'salt', name: 'Salt Slayer', req: '7 days in a row under the sodium limit', test: R => R.best.na >= 7 },
+  { id: 'sweet', name: 'Sweet Restraint', req: '7 days in a row under the sugar limit', test: R => R.best.sg >= 7 },
+  { id: 'hydro', name: 'Hydro Master', req: '14 days in a row hitting your water goal', test: R => R.best.water >= 14 },
+  { id: 'protein', name: 'Protein Hunter', req: '7 days in a row hitting your protein goal', test: R => R.best.pr >= 7 },
+  { id: 'night', name: 'Midnight Discipline', req: '7 days in a row with no late heavy meal', test: R => R.best.meal >= 7 },
+  { id: 'fist100', name: 'Hundred Fists', req: 'Log 100 push-ups', test: R => R.push >= 100 },
+  { id: 'fist1000', name: 'Thousand Fists', req: 'Log 1,000 push-ups', test: R => R.push >= 1000 },
+  { id: 'hunter', name: 'Quest Hunter', req: 'Clear 25 surprise quests', test: R => R.nagDone >= 25 },
+  { id: 'penitent', name: 'Penitent', req: 'Clear 5 penalty quests', test: R => R.pensCleared >= 5 },
+  { id: 'shield', name: 'Shield Bearer', req: 'Earn a streak shield', test: R => R.shieldsEarned >= 1 },
+  { id: 'dungeon', name: 'Dungeon Breaker', req: 'Defeat a weekly boss', test: R => R.bossesDefeated.length >= 1 },
+  { id: 'crank', name: 'C-Rank Hunter', req: 'Reach level 10', test: R => R.lvl.lv >= 10 }
+];
+BOSSES.forEach(b => TITLES.push({ id: 'boss_' + b.id, name: b.name + ' Slayer', req: 'Defeat ' + b.name, test: R => R.bossesDefeated.some(x => x.id === b.id) }));
+const titleName = id => (TITLES.find(t => t.id === id) || { name: '' }).name;
+const weekKey = k => { const d = parse(k); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return key(d); };   // Monday
+function bossOf(wk) { const n = Math.round(parse(wk).getTime() / 6048e5); return BOSSES[(((n * 5) % BOSSES.length) + BOSSES.length) % BOSSES.length]; }
+function penLabel(p) { return p.ex === 'plank' ? 'Plank ' + p.n + ' s' : p.n + ' × ' + NAG_EX[p.ex].label(); }
+function repsOf(d, ex) {                     // push-ups / squats done on a day, from every source
+  if (!d) return 0;
+  let n = 0;
+  (d.nag || []).forEach(g => { if (g.ex === ex && g.r === 'done') n += +g.reps || 0; });
+  const lad = ex === 'push' ? 'push' : ex === 'squat' ? 'legs' : null;
+  if (lad && d.wo) {
+    const add = l => (l.sets || []).forEach(v => { n += +v || 0; });
+    if (d.wo[lad]) add(d.wo[lad]);
+    (d.wo.cleared || []).filter(c => c.id === lad).forEach(add);
+  }
+  if (d.pen && d.pen.done) (PEN[d.pen.tier] || []).forEach(p => { if (p.ex === ex) n += p.n; });
+  return n;
 }
-let tt;
-function toast(t, sub) {
-  const el = $('#toast'); el.querySelector('.t').textContent = t; el.querySelector('.s').textContent = sub || '';
-  el.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => el.classList.remove('on'), 2600);
+function derive() {
+  const today = key(new Date());
+  if (DC && DC.v === DV && DC.today === today) return DC;
+  const R = { v: DV, today, days: {}, xp: 0, streak: 0, maxStreak: 0, shields: 0, shieldsEarned: 0, perfCount: 0,
+    runs: { na: 0, sg: 0, water: 0, pr: 0, meal: 0 }, best: { na: 0, sg: 0, water: 0, pr: 0, meal: 0 },
+    push: 0, squat: 0, situp: 0, nagDone: 0, pensCleared: 0, weeks: {}, bossesDefeated: [], bossXP: 0 };
+  const used = Object.keys(S.days).filter(k => { const d = S.days[k]; return touched(d) || (d.nag || []).length || (d.wo && d.wo.done); }).sort();
+  const start = used[0] && used[0] < today ? used[0] : today;
+  let prev = null, k = start, guard = 0;
+  while (k <= today && guard++ < 4000) {
+    const d = peek(k), isToday = k === today, t = d ? tot(d) : { na: 0, sg: 0, pr: 0 };
+    const perf = !!perfect(d), sc = score(d), meals = !!(d && d.foods && d.foods.length);
+    // penalty: from yesterday's failure, or an ignored penalty carried over (never grows past its size)
+    let pen = 0, src = '';
+    if (prev) {
+      const missed = prev.perf ? 0 : (prev.sc === null ? 1 : 1 - prev.sc);
+      const fresh = prev.perf ? 0 : missed <= 0.34 ? 1 : missed <= 0.67 ? 2 : 3;
+      const carried = prev.pen && !prev.penDone ? prev.pen : 0;
+      pen = Math.max(fresh, carried); src = fresh ? 'fresh' : carried ? 'carried' : '';
+    }
+    const penDone = !!(pen && d && d.pen && d.pen.done), fatigued = pen > 0 && !penDone;
+    if (penDone) R.pensCleared++;
+    // XP: while FATIGUED, what you earn that day is halved (clear the penalty to get it back)
+    let pos = 0, neg = 0;
+    if (d) {
+      if (touched(d)) pos += checks(d).filter(Boolean).length * 10;
+      if (perf) pos += 30;
+      if (d.wo && d.wo.done) pos += 50;
+      (d.nag || []).forEach(g => { if (g.r === 'done') pos += 15; else neg += 20; });
+    }
+    const dx = (fatigued ? Math.floor(pos / 2) : pos) - neg;
+    R.xp += dx;
+    // streak + shields (1 shield per 7 perfect days, max 3 held; a shield saves one missed day)
+    let shielded = false;
+    if (perf) { R.streak++; R.perfCount++; if (R.perfCount % 7 === 0) { R.shieldsEarned++; if (R.shields < 3) R.shields++; } }
+    else if (!isToday) { if (R.shields > 0 && R.streak > 0) { R.shields--; shielded = true; } else R.streak = 0; }
+    R.maxStreak = Math.max(R.maxStreak, R.streak);
+    // runs for titles
+    const c = { na: meals && t.na <= S.settings.sodiumMax, sg: meals && t.sg <= S.settings.sugarMax, water: !!(d && d.water >= S.settings.waterGoal),
+      pr: pGoal() > 0 && t.pr >= pGoal(), meal: !!(d && mealOk(d) === true) };
+    for (const x in c) { if (c[x]) { R.runs[x]++; R.best[x] = Math.max(R.best[x], R.runs[x]); } else if (!isToday) R.runs[x] = 0; }
+    const pu = repsOf(d, 'push'), sq = repsOf(d, 'squat');
+    R.push += pu; R.squat += sq;
+    (d && d.nag || []).forEach(g => { if (g.r === 'done') { R.nagDone++; if (g.ex === 'situp') R.situp += +g.reps || 0; } });
+    const wk = weekKey(k), W = R.weeks[wk] || (R.weeks[wk] = { push: 0, squat: 0, na: 0, water: 0, train: 0, sg: 0, pr: 0, meal: 0 });
+    W.push += pu; W.squat += sq; if (c.na) W.na++; if (c.water) W.water++; if (d && d.wo && d.wo.done) W.train++; if (c.sg) W.sg++; if (c.pr) W.pr++; if (c.meal) W.meal++;
+    R.days[k] = prev = { perf, sc, pen, src, penDone, fatigued, shielded, xp: dx };
+    k = addDays(k, 1);
+  }
+  for (const wk in R.weeks) {
+    const W = R.weeks[wk]; W.boss = bossOf(wk); W.val = W.boss.val(W);
+    if (W.val >= W.boss.goal) { R.bossesDefeated.push({ wk, id: W.boss.id }); R.bossXP += BOSS_XP; }
+  }
+  R.xp = Math.max(0, R.xp + lvXP() + R.bossXP);
+  R.lvl = lvInfo(R.xp);
+  R.cur = R.days[today];
+  R.pen = R.cur.pen; R.fatigued = R.cur.fatigued;
+  R.week = R.weeks[weekKey(today)];
+  R.titles = TITLES.filter(t => t.test(R)).map(t => t.id);
+  DC = R;
+  return R;
+}
+function totalXP() { return derive().xp; }
+function streak() { return derive().streak; }
+function attrs() {
+  const R = derive(), L = S.levels, wo = cnt(d => d.wo && d.wo.done);
+  const g = {
+    STR: (L.push + L.pull) * 3 + Math.floor(wo / 2) + Math.floor(R.push / 50),
+    AGI: (L.legs + L.glutes) * 3 + Math.floor(wo / 3) + Math.floor(R.squat / 50),
+    END: L.core * 3 + Math.floor(wo / 2) + Math.floor(R.situp / 60),
+    VIT: cnt(d => d.water >= S.settings.waterGoal) + cnt(d => d.h && d.h.sleep),
+    INT: R.perfCount * 2,
+    DIS: R.streak * 2
+  };
+  const j = JOBS[S.settings.job], out = {};
+  for (const k in g) out[k] = 10 + (j && j.stat === k ? Math.floor(g[k] * 1.5) : g[k]);
+  return out;
+}
+
+/* ---------- penalty quest ---------- */
+const PQ = {};                                // which penalty items are ticked (this screen only)
+function penaltyHTML(R) {
+  if (!R.pen) return '';
+  if (!R.fatigued) return `<div class="card pen ok"><h2>Penalty Quest</h2><p class="sysmsg ok">Penalty cleared. FATIGUED removed.</p></div>`;
+  const items = PEN[R.pen], all = items.every((_, i) => PQ[i]);
+  const sites = S.settings.lockOn ? S.settings.lockSites : [];
+  return `<div class="card pen"><h2>Penalty Quest</h2>
+    <p class="sysmsg bad">STATUS: FATIGUED</p>
+    <p class="muted" style="text-align:center;margin-top:-4px">${R.cur.src === 'carried' ? 'An ignored penalty was carried over.' : "Yesterday's daily quest was not completed."} ${PEN_NAME[R.pen]} penalty. XP you earn today is halved until you clear it.</p>
+    ${items.map((p, i) => `<label class="habit"><input type="checkbox" ${PQ[i] ? 'checked' : ''} data-change="penTick(${i})"><span>${esc(penLabel(p))}</span></label>`).join('')}
+    ${sites.length ? `<p class="muted" style="margin:8px 0 0">Locked until cleared: ${sites.map(esc).join(', ')}</p>` : ''}
+    <div class="row" style="margin-top:10px"><button class="pri" data-click="penClear()" ${all ? '' : 'disabled'}>Clear penalty</button><span class="muted">Tick each one after doing it.</span></div>
+  </div>`;
+}
+function penTick(i) { PQ[i] = !PQ[i]; render(); }
+function penClear() {
+  const R = derive();
+  if (!R.fatigued || !PEN[R.pen].every((_, i) => PQ[i])) return;
+  const tk = key(new Date()), d = day(tk);
+  d.pen = { done: true, t: Date.now(), tier: R.pen }; d.u = Date.now();
+  for (const i in PQ) delete PQ[i];
+  save();
+  toast('PENALTY CLEARED', 'FATIGUED removed. Full XP restored.', 'ding');
+  render(); pushLock();
+}
+
+/* ---------- sounds (made in code, no files) ---------- */
+let AC = null;
+const SFX = {
+  ding: [[880, 0, .12], [1320, .1, .3]],
+  levelup: [[523, 0, .12], [659, .1, .12], [784, .2, .12], [1047, .3, .45]],
+  penalty: [[220, 0, .25], [165, .22, .45]],
+  tick: [[1400, 0, .05]],
+  alarm: [[988, 0, .15], [740, .18, .15], [988, .36, .15], [740, .54, .15], [988, .72, .35]]
+};
+function sfx(name) {
+  if (S.settings.soundOn === false || !SFX[name]) return;
+  try {
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    if (AC.state === 'suspended') AC.resume();
+    const T = AC.currentTime + 0.02;
+    SFX[name].forEach(([f, t, dur]) => {
+      const o = AC.createOscillator(), g = AC.createGain();
+      o.type = name === 'penalty' ? 'sawtooth' : 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, T + t); g.gain.exponentialRampToValueAtTime(0.22, T + t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, T + t + dur);
+      o.connect(g); g.connect(AC.destination); o.start(T + t); o.stop(T + t + dur + 0.05);
+    });
+  } catch (e) {}
+}
+
+/* ---------- popups, one after another ---------- */
+const TQ = []; let tBusy = false;
+function toast(t, sub, snd) { TQ.push([t, sub, snd]); if (!tBusy) nextToast(); }
+function nextToast() {
+  const m = TQ.shift(), el = $('#toast');
+  if (!m || !el) { tBusy = false; TQ.length = 0; return; }
+  tBusy = true;
+  el.querySelector('.t').textContent = m[0]; el.querySelector('.s').textContent = m[1] || '';
+  el.classList.add('on'); if (m[2]) sfx(m[2]);
+  setTimeout(() => { el.classList.remove('on'); setTimeout(nextToast, 350); }, 2600);
 }
 function events() {
-  const info = lvInfo(totalXP()), today = key(new Date());
-  if (info.lv > (S.seenLv || 1)) { S.seenLv = info.lv; save(); toast('LEVEL UP!', 'You are now level ' + info.lv + '.'); return; }
-  if (info.lv < (S.seenLv || 1)) { S.seenLv = info.lv; save(); }
-  if (perfect(peek(today)) && S.qdone !== today) { S.qdone = today; save(); toast('QUEST COMPLETE', 'Daily quest cleared. +30 bonus XP'); }
+  const R = derive(), today = key(new Date()), wk = weekKey(today);
+  S.seenT = S.seenT || [];
+  let changed = false;
+  if (R.lvl.lv > (S.seenLv || 1)) {
+    S.seenLv = R.lvl.lv; changed = true;
+    toast('LEVEL UP!', 'You are now level ' + R.lvl.lv + '.' + (R.lvl.lv >= 10 && !S.settings.job ? ' Choose your job class in Status.' : ''), 'levelup');
+  } else if (R.lvl.lv < (S.seenLv || 1)) { S.seenLv = R.lvl.lv; changed = true; }
+  if (perfect(peek(today)) && S.qdone !== today) { S.qdone = today; changed = true; toast('QUEST COMPLETE', 'Daily quest cleared. +30 bonus XP', 'ding'); }
+  if (R.week.val >= R.week.boss.goal && S.seenBoss !== wk) { S.seenBoss = wk; changed = true; toast('BOSS DEFEATED', R.week.boss.name + ' has fallen. +' + BOSS_XP + ' XP', 'levelup'); }
+  const fresh = R.titles.filter(id => !S.seenT.includes(id));
+  if (fresh.length) { S.seenT.push(...fresh); changed = true; toast('TITLE UNLOCKED', fresh.map(titleName).join(' · '), 'ding'); }
+  if (changed) save();
+  pushLock();
+}
+// tell the extension whether "Lock the Fun" should block sites right now
+let lastLock = '';
+function pushLock() {
+  const R = derive(), active = !!(S.settings.lockOn && R.fatigued && S.settings.lockSites.length);
+  const j = active + '|' + R.today + '|' + S.settings.lockSites.join(',');
+  if (j !== lastLock && extSend({ type: 'lockState', active })) lastLock = j;
 }
 
 /* ---------- nav ---------- */
@@ -204,8 +400,10 @@ function rToday() {
     ['Water ' + (s.waterGoal / 1000) + ' L', d.water >= s.waterGoal],
     ['No heavy meal ' + s.mealGap + 'h before bed', mo]
   ];
-  const sc = score(d);
+  const sc = score(d), G = derive(), isT = cur === key(new Date());
+  const W = G.week, left = 7 - ((new Date().getDay() + 6) % 7), beat = W.val >= W.boss.goal;
   return `
+  ${isT ? penaltyHTML(G) : ''}
   <div class="card"><h2>Daily Quest</h2>
     <p class="sysmsg">${cur === key(new Date()) ? 'The <b>daily quest</b> has arrived.' : 'Quest log for this day.'}</p>
     ${meter('Sodium', t.na, s.sodiumMax, 'mg', 'max')}
@@ -233,7 +431,13 @@ function rToday() {
     ${(d.nag || []).length ? `<p style="margin:0 0 8px">Surprise quests: <span class="ok">${d.nag.filter(n => n.r === 'done').length} cleared</span>${d.nag.some(n => n.r !== 'done') ? ` · <span class="bad">${d.nag.filter(n => n.r !== 'done').length} skipped</span>` : ''} <span class="muted">(${d.nag.filter(n => n.r === 'done').map(n => n.reps + ' ' + (NAG_EX[n.ex] ? NAG_EX[n.ex].name.toLowerCase() : n.ex)).join(', ')})</span></p>` : ''}
     ${isWday(cur) ? (d.wo && d.wo.done ? '<span class="ok">Done today ✓</span>' : `Workout day. <button class="sm" data-click="go('workout')">Open</button>`) : '<span class="muted">Rest day. A walk or stretching is enough.</span>'}
   </div>
-  ${perfect(d) ? '' : '<p class="muted" style="text-align:center">WARNING: an unfinished daily quest breaks your streak.</p>'}`;
+  ${isT ? `<div class="card boss"><h2>Weekly Boss</h2>
+    <p class="sysmsg"><b>${esc(W.boss.name)}</b>${beat ? ' · <span class="ok">DEFEATED</span>' : ''}</p>
+    <p class="muted" style="text-align:center;margin-top:-4px">${esc(W.boss.desc)}</p>
+    ${meter('Progress', Math.min(W.val, W.boss.goal), W.boss.goal, W.boss.unit)}
+    <p class="muted" style="margin:4px 0 0">${beat ? 'Reward claimed: +' + BOSS_XP + ' XP and the "' + esc(W.boss.name) + ' Slayer" title.' : 'Reward: +' + BOSS_XP + ' XP and the "' + esc(W.boss.name) + ' Slayer" title · ' + left + ' day' + (left === 1 ? '' : 's') + ' left (ends Sunday)'}</p>
+  </div>` : ''}
+  ${perfect(d) ? '' : `<p class="muted" style="text-align:center">WARNING: an unfinished daily quest ${G.shields ? 'uses a streak shield (' + G.shields + ' left) and' : 'breaks your streak and'} brings a penalty quest tomorrow.</p>`}`;
 }
 function minus(t, h) { let m = mins(t) - h * 60; if (m < 0) m += 1440; return pad(Math.floor(m / 60)) + ':' + pad(m % 60); }
 function water(n) { const d = day(); d.water = Math.max(0, d.water + n * S.settings.glass); save('d'); render(); }
@@ -309,7 +513,9 @@ function rFood() {
   <div class="card"><h2>Skill: Appraisal</h2>
     <p class="sysmsg">Describe what you ate. The System estimates sodium, potassium, sugar and protein.</p>
     <div class="row"><input type="text" id="ai_in" placeholder="e.g. nasi goreng + es teh manis" style="flex:1 1 220px" value="${esc(AIQ.text || '')}">
+      ${S.settings.photoOn ? `<button data-click="photoPick()" title="Take or choose a meal photo">📷 Photo</button><input type="file" id="ai_ph" accept="image/*" capture="environment" style="display:none" data-change="photoLoad(this.files[0])">` : ''}
       <button class="pri" data-click="appraise()" ${AIQ.busy ? 'disabled' : ''}>${AIQ.busy ? 'Appraising…' : 'Appraise'}</button></div>
+    ${S.settings.photoOn && AIQ.img ? `<div class="row" style="margin-top:8px"><img src="${AIQ.img}" alt="meal photo" style="max-width:160px;max-height:120px;border:1px solid var(--acc)"><button class="x" data-click="photoClear()">✕ remove photo</button><span class="muted">Add a note above if you like (e.g. "half portion").</span></div>` : ''}
     ${AI.key ? '' : '<p class="muted warn" style="margin:8px 0 0">Needs an AI key first: System tab → AI Appraisal.</p>'}
     ${AIQ.err ? `<p class="bad" style="margin:8px 0 0">${esc(AIQ.err)}</p>` : ''}
     ${AIQ.items && AIQ.items.length ? `<table style="margin-top:10px"><tr><th>Item</th><th>Sodium mg</th><th>Potassium mg</th><th>Added sugar g</th><th>Protein g</th><th></th></tr>
@@ -359,6 +565,11 @@ function streak() {
   while (perfect(peek(k))) { n++; k = addDays(k, -1); }
   return n;
 }
+function setTitle(v) { S.settings.title = v; save('s'); render(); }
+function pickJob(id) {
+  if (!id) { if (confirmText('Reset your job class? You can pick again right away.')) { S.settings.job = ''; save('s'); render(); } return; }
+  S.settings.job = id; save('s'); render(); toast('JOB ACQUIRED', 'You are now a ' + JOBS[id].name + '.', 'levelup');
+}
 function chart(keys, vals, limit, color, overBad) {
   const W = 700, H = 130, n = vals.length, bw = W / n, top = Math.max(limit * 1.25, ...vals, 1);
   const y = v => H - 18 - (v / top) * (H - 28);
@@ -377,8 +588,9 @@ function rProgress() {
   const k14 = k30.slice(-14);
   const heat = k30.map(k => {
     const sc = score(peek(k));
-    const bg = sc === null ? 'var(--in)' : `rgba(79,209,255,${.12 + sc * .88})`;
-    return `<div class="${sc ? 'f' : ''}" title="${k}${sc === null ? '' : ' · ' + Math.round(sc * 100) + '%'}" style="background:${bg};${k === today ? 'outline:2px solid var(--blue)' : ''}">${parse(k).getDate()}</div>`;
+    const bg = sc === null ? 'var(--in)' : `rgba(79,209,255,${.12 + sc * .88})`, info = derive().days[k];
+    const sh = info && info.shielded;
+    return `<div class="${sc ? 'f' : ''}" title="${k}${sc === null ? '' : ' · ' + Math.round(sc * 100) + '%'}${sh ? ' · saved by a shield' : ''}" style="background:${bg};${k === today ? 'outline:2px solid var(--blue)' : sh ? 'outline:2px solid var(--warn)' : ''}">${parse(k).getDate()}</div>`;
   }).join('');
   const wk = k30.slice(-7).filter(k => peek(k) && peek(k).wo && peek(k).wo.done).length;
   const totalWo = Object.values(S.days).filter(d => d.wo && d.wo.done).length;
@@ -394,17 +606,28 @@ function rProgress() {
     const l = pick(S.days[rows].wo);
     return `${l.sets.map(v => v || '–').join(' / ')} <span class="muted">(Lv ${l.lv + 1}, ${parse(rows).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })})</span>`;
   };
-  const xi = lvInfo(totalXP()), A = attrs();
+  const G = derive(), xi = G.lvl, A = attrs(), job = JOBS[S.settings.job];
+  const owned = TITLES.filter(t => G.titles.includes(t.id));
+  const jobHTML = job ? `${job.name} <button class="x" data-click="pickJob('')">change</button>`
+    : xi.lv < 10 ? 'None <span class="muted">(choose at level 10)</span>' : '<span class="warn">Choose below</span>';
   return `
   <div class="card"><h2>Status</h2>
     <div class="status">
-      <div class="lvbig"><div class="n">${xi.lv}</div><div class="l">LEVEL</div></div>
+      <div class="lvbig" style="grid-row:span 7"><div class="n">${xi.lv}</div><div class="l">LEVEL</div></div>
       <div class="kv"><span>Name:</span>${esc(S.settings.name || 'Player')}</div>
+      <div class="kv"><span>Job:</span>${jobHTML}</div>
+      <div class="kv"><span>Title:</span><select data-change="setTitle(this.value)" class="sel"><option value="">None</option>${owned.map(t => `<option value="${t.id}" ${S.settings.title === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>
       <div class="kv"><span>Rank:</span>${rank(xi.lv)}-Rank</div>
+      <div class="kv"><span>Status:</span>${G.fatigued ? '<span class="bad">FATIGUED (XP ×0.5)</span>' : '<span class="ok">Normal</span>'}</div>
+      <div class="kv"><span>Shields:</span>${G.shields} / 3 <span class="muted">(1 per 7 perfect days)</span></div>
       <div class="kv"><span>XP:</span>${xi.cur} / ${xi.need}<div class="bar"><i style="width:${xi.cur / xi.need * 100}%"></i></div></div>
     </div>
+    ${xi.lv >= 10 && !job ? `<div class="jobs">${Object.entries(JOBS).map(([id, j]) => `<button class="job" data-click="pickJob('${id}')"><b>${j.name}</b><span>${j.desc}</span></button>`).join('')}</div>` : ''}
     <div class="attrs">${Object.entries(A).map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>
-    <p class="muted" style="margin:12px 0 0">STR/AGI/END grow with training levels · VIT with water and sleep · INT with perfect days · DIS with your streak.</p>
+    <p class="muted" style="margin:12px 0 0">STR/AGI/END grow with training levels and reps · VIT with water and sleep · INT with perfect days · DIS with your streak.${job ? ' ' + job.stat + ' grows 1.5× (' + job.name + ').' : ''}</p>
+  </div>
+  <div class="card"><h2>Titles · ${owned.length} / ${TITLES.length}</h2>
+    <div class="achs">${TITLES.map(t => `<div class="ach ${G.titles.includes(t.id) ? 'on' : ''}"><b>${esc(t.name)}</b><span>${esc(t.req)}</span></div>`).join('')}</div>
   </div>
   <div class="card"><h2>Records</h2><div class="stats">
     <div><div class="big">${streak()}</div><div class="muted">perfect-day streak</div></div>
@@ -412,7 +635,7 @@ function rProgress() {
     <div><div class="big">${perf30}</div><div class="muted">perfect days / 30</div></div>
   </div></div>
   <div class="card"><h2>30-Day Log</h2><div class="heat">${heat}</div>
-    <p class="muted" style="margin:8px 0 0">Brighter = more habits done. Blue outline = today.</p></div>
+    <p class="muted" style="margin:8px 0 0">Brighter = more goals done. Blue outline = today. Yellow outline = streak saved by a shield.</p></div>
   <div class="card"><h2>Sodium mg</h2>${chart(k14, k14.map(k => peek(k) ? tot(peek(k)).na : 0), s.sodiumMax, 'var(--blue)', true)}</div>
   <div class="card"><h2>Protein g</h2>${chart(k14, k14.map(k => peek(k) ? tot(peek(k)).pr : 0), pGoal(), 'var(--acc)', false)}</div>
   <div class="card"><h2>Added sugar g</h2>${chart(k14, k14.map(k => peek(k) ? tot(peek(k)).sg : 0), s.sugarMax, 'var(--warn)', true)}</div>
@@ -465,6 +688,18 @@ function rSettings() {
     </table>
     <p class="muted" style="margin-bottom:0">Done = +15 XP · Skip = −20 XP · Snooze = 10 min, once per alarm.</p>
   </div>
+  <div class="card"><h2>Lock the Fun</h2>
+    ${IS_EXT ? '' : '<p class="sysmsg warn">Site blocking only works with the Chrome extension.</p>'}
+    <table><tr><td>Lock on<div class="muted">While a penalty quest is not cleared, these sites are blocked in Chrome and Edge.</div></td><td><input type="checkbox" ${s.lockOn ? 'checked' : ''} data-change="setB('lockOn')"></td></tr></table>
+    ${s.lockSites.map((x, i) => `<div class="habit"><span>${esc(x)}</span><button class="x" style="margin-left:auto" data-click="delLock(${i})">✕</button></div>`).join('') || '<p class="muted">No sites yet.</p>'}
+    <div class="row" style="margin-top:8px"><input type="text" id="lk" placeholder="e.g. youtube.com" style="flex:1"><button class="pri" data-click="addLock()">Add</button></div>
+    <p class="muted" style="margin-bottom:0">Websites only. Installed apps (the Roblox app, Android apps) can't be blocked from a browser extension.</p>
+  </div>
+  <div class="card"><h2>Optional Features</h2><table>
+    <tr><td>Sound effects<div class="muted">Dings for quests, level ups and bosses, plus the surprise-quest alarm</div></td><td><input type="checkbox" ${s.soundOn ? 'checked' : ''} data-change="setB('soundOn')"></td></tr>
+    <tr><td>Camera rep counter<div class="muted">Surprise quests can count push-ups, squats and sit-ups with your webcam. Video never leaves your device. First use needs internet.</div></td><td><input type="checkbox" ${s.camOn ? 'checked' : ''} data-change="setB('camOn')"></td></tr>
+    <tr><td>Photo Appraisal<div class="muted">Take a meal photo for the AI to estimate. The photo is sent to your AI provider.</div></td><td><input type="checkbox" ${s.photoOn ? 'checked' : ''} data-change="setB('photoOn')"></td></tr>
+  </table></div>
   <div class="card"><h2>AI Appraisal</h2>
     <p class="muted" style="margin-top:0">Powers the Appraisal skill. The key stays in this browser only (never synced). Meal descriptions are sent to the provider you pick.</p>
     <table>
@@ -501,6 +736,15 @@ function nday(i) { const w = S.settings.nagDays; const j = w.indexOf(i); j < 0 ?
 function nex(id) { const w = S.settings.nagEx; const j = w.indexOf(id); j < 0 ? w.push(id) : w.splice(j, 1); save('s'); render(); }
 function nrep(id, v) { if (!(v > 0)) return; S.settings.nagReps[id] = v; save('s'); render(); }
 function pickFile() { $('#impf').click(); }
+const host = v => String(v || '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[\/?#].*$/, '').replace(/^www\./, '');
+function addLock() {
+  const h = host($('#lk').value);
+  if (!h || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(h)) { alertText('Type a site like youtube.com'); return; }
+  if (location.hostname.endsWith(h)) { alertText("That would lock this tracker too, so it can't be added."); return; }
+  if (!S.settings.lockSites.includes(h)) S.settings.lockSites.push(h);
+  save('s'); render();
+}
+function delLock(i) { S.settings.lockSites.splice(i, 1); save('s'); render(); }
 function wday(i) { const w = S.settings.wdays; const j = w.indexOf(i); j < 0 ? w.push(i) : w.splice(j, 1); w.sort(); save('s'); render(); }
 function addHabit() { const n = $('#hn').value.trim(); if (!n) return; S.habits.push({ id: 'h' + Date.now(), name: n }); save('s'); render(); }
 function delHabit(i) { if (confirmText('Remove "' + S.habits[i].name + '"?')) { S.habits.splice(i, 1); save('s'); render(); } }
@@ -514,7 +758,7 @@ function imp(f) {
   if (!f) return;
   const r = new FileReader();
   r.onload = () => {
-    try { const o = JSON.parse(r.result); if (!o.days || !o.settings) throw 0; S = o; save('s'); render(); alertText('Imported.'); }
+    try { const o = JSON.parse(r.result); if (!o.days || !o.settings) throw 0; S = fill(o); save('s'); render(); alertText('Imported.'); }
     catch (e) { alertText('That file is not a tracker backup.'); }
   };
   r.readAsText(f);
@@ -540,8 +784,8 @@ function aiSave() {
   saveAI(); render(); toast('SKILL ACQUIRED', 'Appraisal is ready.');
 }
 function aiForget() { AI = {}; saveAI(); render(); }
-function aiPrompt(text) {
-  return `You estimate nutrition for a food tracker used in Indonesia. The user ate: "${text}".
+function aiPrompt(text, img) {
+  return `You estimate nutrition for a food tracker used in Indonesia. ${img ? 'The user ate the meal shown in the photo.' + (text ? ' Their note: "' + text + '".' : '') : 'The user ate: "' + text + '".'}
 Interpret Indonesian dish and brand names (e.g. nasi goreng, Indomie goreng, es teh manis, bakso) and assume typical Indonesian portions unless a portion is given.
 Split it into distinct items. For each item estimate:
 - na: sodium in mg
@@ -563,21 +807,21 @@ async function geminiModels() {
   list.sort((a, b) => ver(b) - ver(a) || (/lite/.test(a) - /lite/.test(b)));
   return list;
 }
-async function callGemini(model, prompt) {
+async function callGemini(model, prompt, img) {
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': AI.key },
-    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } })
+    body: JSON.stringify({ contents: [{ parts: img ? [{ inlineData: { mimeType: 'image/jpeg', data: img.split(',')[1] } }, { text: prompt }] : [{ text: prompt }] }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } })
   });
   if (!r.ok) { const e = new Error(r.status === 429 ? 'rate limit or no free quota for ' + model : r.status === 503 || r.status === 500 ? 'Gemini is overloaded right now (' + r.status + '), try again in a minute' : 'Gemini error ' + r.status); e.status = r.status; throw e; }
   const j = await r.json();
   const parts = (((j.candidates || [])[0] || {}).content || {}).parts || [];
   return parts.filter(p => !p.thought).map(p => p.text || '').join('');
 }
-async function callClaude(prompt) {
+async function callClaude(prompt, img) {
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-api-key': AI.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model: AI.model || 'claude-haiku-5-5', max_tokens: 800, messages: [{ role: 'user', content: prompt }] })
+    body: JSON.stringify({ model: AI.model || 'claude-haiku-5-5', max_tokens: 800, messages: [{ role: 'user', content: img ? [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: img.split(',')[1] } }, { type: 'text', text: prompt }] : prompt }] })
   });
   if (!r.ok) throw new Error(r.status === 401 ? 'Claude rejected the key' : 'Claude error ' + r.status);
   const j = await r.json();
@@ -586,19 +830,20 @@ async function callClaude(prompt) {
 async function appraise() {
   const text = ($('#ai_in').value || '').trim();
   AIQ.text = text;
-  if (!text) return;
+  const img = S.settings.photoOn ? AIQ.img : null;
+  if (!text && !img) return;
   if (!AI.key) { AIQ.err = 'Set an AI key first: System tab → AI Appraisal.'; render(); return; }
   AIQ.busy = true; AIQ.err = ''; AIQ.items = null; render();
   try {
-    const prompt = aiPrompt(text);
+    const prompt = aiPrompt(text, img);
     let raw;
-    if (AI.provider === 'claude') raw = await callClaude(prompt);
+    if (AI.provider === 'claude') raw = await callClaude(prompt, img);
     else {
       const SOFT = [429, 403, 404, 500, 503];          // errors where another try or model may work
       const wait = ms => new Promise(r => setTimeout(r, ms));
       const once = async m => {
-        try { return await callGemini(m, prompt); }
-        catch (e) { if (e.status === 503 || e.status === 500) { await wait(2500); return await callGemini(m, prompt); } throw e; }
+        try { return await callGemini(m, prompt, img); }
+        catch (e) { if (e.status === 503 || e.status === 500) { await wait(2500); return await callGemini(m, prompt, img); } throw e; }
       };
       let lastErr, tried = [];
       const attempt = async list => {
@@ -629,7 +874,25 @@ async function appraise() {
 }
 function aiEdit(i, f, v) { if (AIQ.items[i] && v >= 0) AIQ.items[i][f] = v; }
 function aiDrop(i) { AIQ.items.splice(i, 1); render(); }
-function aiClear() { AIQ.items = null; AIQ.text = ''; AIQ.err = ''; render(); }
+function aiClear() { AIQ.items = null; AIQ.text = ''; AIQ.err = ''; AIQ.img = null; render(); }
+function photoPick() { const el = $('#ai_ph'); if (el) el.click(); }
+function photoClear() { AIQ.img = null; render(); }
+function photoLoad(f) {                     // shrink to max 1024 px JPEG before sending
+  if (!f) return;
+  const fr = new FileReader();
+  fr.onload = () => {
+    const im = new Image();
+    im.onload = () => {
+      const k = Math.min(1, 1024 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+      c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      AIQ.text = ($('#ai_in') || {}).value || AIQ.text; AIQ.img = c.toDataURL('image/jpeg', 0.8); render();
+    };
+    im.onerror = () => { AIQ.err = 'Could not read that image.'; render(); };
+    im.src = fr.result;
+  };
+  fr.readAsDataURL(f);
+}
 function aiAdd() {
   const d = day();
   AIQ.items.forEach(it => d.foods.push({ name: it.name + (it.portion ? ' (' + it.portion + ')' : ''), na: it.na, k: it.k, sg: it.sg, pr: it.pr, ai: 1 }));
@@ -667,6 +930,8 @@ function merge(a, b) {
   for (const id in LADDERS) o.maxLv[id] = Math.max(((a.maxLv || {})[id]) || 0, ((b.maxLv || {})[id]) || 0);
   o.seenLv = Math.max(a.seenLv || 1, b.seenLv || 1);
   o.qdone = [a.qdone || '', b.qdone || ''].sort().pop();
+  o.seenBoss = [a.seenBoss || '', b.seenBoss || ''].sort().pop();
+  o.seenT = [...new Set([...(a.seenT || []), ...(b.seenT || [])])];
   return o;
 }
 function fill(o) {
@@ -687,7 +952,7 @@ async function sync() {
       else if (!r.ok) throw new Error(r.status === 401 ? 'token rejected (401)' : r.status === 403 ? 'token has no access (403)' : 'GitHub error ' + r.status);
       else { const j = await r.json(); sha = j.sha; remote = JSON.parse(b64d(j.content)); }
       const before = JSON.stringify(S);
-      if (remote) S = fill(merge(S, remote));
+      if (remote) { S = fill(merge(S, remote)); DV++; }
       try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
       pushCfg();
       const out = JSON.stringify(S);
@@ -746,3 +1011,15 @@ pushCfg();   // tell the extension the current alarm settings
 // offline copy of the site (also used by the extension's quest and greeting windows)
 try { if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js'); } catch (e) {}
 window.addEventListener('online', () => sync());
+// another window (quest, greeting, lock page) saved: reload the data so this page never overwrites it
+window.addEventListener('storage', e => {
+  if (e.key === KEY && e.newValue) { try { S = fill(JSON.parse(e.newValue)); DV++; render(); pushLock(); } catch (err) {} }
+  if (e.key === SK) { try { SY = JSON.parse(e.newValue) || {}; } catch (err) {} }
+  if (e.key === AK) { try { AI = JSON.parse(e.newValue) || {}; } catch (err) {} }
+});
+let dayNow = key(new Date());
+setInterval(() => {                           // past midnight: move to the new day
+  const k = key(new Date());
+  if (k !== dayNow) { if (cur === dayNow) cur = k; dayNow = k; render(); pushLock(); }
+}, 60000);
+pushLock();

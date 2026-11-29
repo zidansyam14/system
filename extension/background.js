@@ -2,7 +2,7 @@
 // All pages (tracker, quest window, greeting) load from the GitHub Pages site below,
 // so pushing to the repo updates them. Only this file and popup.* live in the extension.
 const SITE = 'https://zidansyam14.github.io/system/';
-const DEF = { greetOn: true, nagOn: true, nagStart: '16:00', nagEnd: '21:00', nagDays: [0, 1, 2, 3, 4, 5, 6], nagMin: 45, nagMax: 90, nagWarn: true, nagStrict: true };
+const DEF = { lockOn: false, lockSites: [], soundOn: true, greetOn: true, nagOn: true, nagStart: '16:00', nagEnd: '21:00', nagDays: [0, 1, 2, 3, 4, 5, 6], nagMin: 45, nagMax: 90, nagWarn: true, nagStrict: true };
 const MIN = 60000;
 const page = name => SITE + name + '?ext=' + chrome.runtime.id;
 
@@ -45,6 +45,7 @@ async function openNag() {
   const w = await chrome.windows.create({ url: page('nag.html'), type: 'popup', focused: true, state: 'fullscreen' });
   await chrome.storage.local.set({ nagWin: w.id });
   startEnforce();
+  playSound('alarm');
 }
 // keep it fullscreen always, and (strict mode) in front, checking 4x per second
 let enfT = null;
@@ -72,7 +73,7 @@ chrome.windows.onRemoved.addListener(async id => {   // closed with X: strict br
 });
 
 async function openGreet() {
-  await chrome.windows.create({ url: page('greet.html'), type: 'popup', width: 540, height: 720, focused: true });
+  await chrome.windows.create({ url: page('greet.html'), type: 'popup', width: 560, height: 800, focused: true });
 }
 
 /* ---------- every minute ---------- */
@@ -104,8 +105,52 @@ chrome.notifications.onButtonClicked.addListener(async (id, btn) => {
   chrome.notifications.clear(id);
 });
 chrome.storage.onChanged.addListener((ch, area) => {
-  if (area === 'local' && ch.cfg && JSON.stringify(ch.cfg.oldValue) !== JSON.stringify(ch.cfg.newValue)) schedule(Date.now());
+  if (area !== 'local') return;
+  if (ch.cfg && JSON.stringify(ch.cfg.oldValue) !== JSON.stringify(ch.cfg.newValue)) { schedule(Date.now()); applyLock(); }
+  if (ch.lockActive) applyLock();
 });
+
+/* ---------- Lock the Fun: block chosen sites while a penalty quest is not cleared ---------- */
+const SITE_HOST = new URL(SITE).hostname;
+const normHost = v => String(v || '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[\/?#].*$/, '').replace(/^www\./, '');
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+const matches = (u, sites) => { const h = hostOf(u); return !!h && sites.some(s => h === s || h.endsWith('.' + s)); };
+async function lockedSites() {
+  const o = await chrome.storage.local.get(['cfg', 'lockActive']), cfg = Object.assign({}, DEF, o.cfg || {});
+  if (!cfg.lockOn || !o.lockActive) return [];
+  return (cfg.lockSites || []).map(normHost).filter(s => s && !SITE_HOST.endsWith(s));   // never lock the tracker itself
+}
+function toLockPage(tabId, url) {
+  chrome.tabs.update(tabId, { url: page('locked.html') + '&site=' + encodeURIComponent(hostOf(url)) }).catch(() => {});
+}
+async function applyLock() {
+  const sites = await lockedSites();
+  const old = await chrome.declarativeNetRequest.getDynamicRules();
+  await chrome.declarativeNetRequest.updateDynamicRules({
+    removeRuleIds: old.map(r => r.id),
+    addRules: sites.length ? [{ id: 1, priority: 1, action: { type: 'block' }, condition: { requestDomains: sites, resourceTypes: ['main_frame'] } }] : []
+  });
+  if (sites.length) (await chrome.tabs.query({})).forEach(t => { if (t.url && matches(t.url, sites)) toLockPage(t.id, t.url); });
+}
+// a blocked page shows Chrome's error screen first; swap it for the System lock page
+chrome.tabs.onUpdated.addListener(async (id, info, tab) => {
+  const u = info.url || (info.status === 'loading' ? tab.url : '');
+  if (!u || u.startsWith(SITE)) return;
+  const sites = await lockedSites();
+  if (sites.length && matches(u, sites)) toLockPage(id, u);
+});
+
+/* ---------- sound: an offscreen page plays the alarm (pages can't autoplay sound) ---------- */
+async function playSound(name) {
+  const { cfg } = await state();
+  if (cfg.soundOn === false) return;
+  try {
+    if (!(await chrome.offscreen.hasDocument())) {
+      await chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['AUDIO_PLAYBACK'], justification: 'Play the surprise quest alarm sound' });
+    }
+    chrome.runtime.sendMessage({ target: 'offscreen', sound: name }).catch(() => {});
+  } catch (e) {}
+}
 
 /* ---------- messages: from popup (internal) and from the site (external) ---------- */
 async function handle(msg, sender) {
@@ -124,6 +169,7 @@ async function handle(msg, sender) {
       await chrome.storage.local.set({ nagWin: null, snoozed: true, next: now + 10 * MIN, warned: true });
       if (winId !== null) chrome.windows.remove(winId).catch(() => {});
       break;
+    case 'lockState': await chrome.storage.local.set({ lockActive: !!msg.active }); break;
     case 'closeMe': if (winId !== null) chrome.windows.remove(winId).catch(() => {}); break;
     case 'dnd': await chrome.storage.local.set({ dndUntil: msg.until || 0 }); if (!msg.until) await schedule(now); break;
     case 'nagNow': await openNag(); break;
@@ -133,5 +179,5 @@ async function handle(msg, sender) {
   const o = await state();
   return { cfg: o.cfg, next: o.next, dndUntil: o.dndUntil, snoozed: !!o.snoozed, version: chrome.runtime.getManifest().version };
 }
-chrome.runtime.onMessage.addListener((m, s, reply) => { handle(m, s).then(reply); return true; });
+chrome.runtime.onMessage.addListener((m, s, reply) => { if (m && m.target === 'offscreen') return; handle(m, s).then(reply); return true; });
 chrome.runtime.onMessageExternal.addListener((m, s, reply) => { handle(m, s).then(reply); return true; });

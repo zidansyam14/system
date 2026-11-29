@@ -1,10 +1,20 @@
 // Surprise quest window. Uses S, day, save, sync, NAG_EX from app.js.
 const pool = S.settings.nagEx.filter(id => NAG_EX[id]);
-const EX = pool.length ? pool[Math.floor(Math.random() * pool.length)] : 'push';
+// your job class makes its exercises 3× more likely
+const JOB = JOBS[S.settings.job], weight = id => JOB && JOB.ex.includes(id) ? 3 : 1;
+function pickEx() {
+  if (!pool.length) return 'push';
+  let r = Math.random() * pool.reduce((a, id) => a + weight(id), 0);
+  for (const id of pool) { r -= weight(id); if (r < 0) return id; }
+  return pool[pool.length - 1];
+}
+const EX = pickEx();
 const E = NAG_EX[EX], GOAL = Math.max(1, +S.settings.nagReps[EX] || 10), TIMED = E.unit === 'sec';
 const MIN_MS = TIMED ? 0 : GOAL * 1500;        // can't press Done faster than ~1.5 s per rep
 const t0 = Date.now();
-let count = 0, left = GOAL, running = false, iv = null, closing = false, snoozed = false;
+let count = 0, left = GOAL, running = false, iv = null, closing = false, snoozed = false, camOn = false;
+const CAN_CAM = S.settings.camOn && !TIMED && ['push', 'squat', 'situp'].includes(EX);
+const FAT = derive().fatigued;
 
 function q() {
   const elapsedOk = Date.now() - t0 >= MIN_MS;
@@ -23,12 +33,21 @@ function q() {
       ${snoozed ? '' : '<button class="sm" id="b_snooze">Snooze 10 min</button>'}
       <button class="sm" id="b_skip" style="color:var(--bad);border-color:var(--bad)">Skip (−20 XP)</button>
     </div>
-    <p class="reward">Reward: +15 XP</p>
+    ${CAN_CAM && !camOn ? '<button class="sm" id="b_cam" style="margin-top:10px">📷 Count with camera</button>' : ''}
+    <p class="reward">Reward: ${FAT ? '+7 XP <span class="bad">(FATIGUED: halved)</span>' : '+15 XP'}</p>
     <p class="muted" style="margin:4px 0 0">Emergency exit: Ctrl + Shift + X (counts as skip)</p>`;
   document.getElementById('b_main').onclick = main;
   document.getElementById('b_done').onclick = () => resolve('done');
   const sz = document.getElementById('b_snooze'); if (sz) sz.onclick = () => resolve('snooze');
   document.getElementById('b_skip').onclick = () => resolve('skip');
+  const bc = document.getElementById('b_cam'); if (bc) bc.onclick = startCam;
+}
+async function startCam() {
+  camOn = true; document.getElementById('camBox').style.display = 'block'; q();
+  const ok = await camStart(EX, document.getElementById('camv'),
+    () => { if (count < GOAL) { count++; sfx('tick'); q(); } },
+    m => { document.getElementById('camMsg').textContent = m; });
+  if (!ok) { camOn = false; document.getElementById('camv').style.display = 'none'; q(); }
 }
 function main() {
   if (TIMED) {
@@ -42,13 +61,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function resolve(r) {
   if (closing) return;
   closing = true;
+  if (typeof camStop === 'function') camStop();
   if (r !== 'snooze') {
     const d = day(key(new Date()));
     d.nag = d.nag || [];
     d.nag.push({ t: Date.now(), ex: EX, reps: GOAL, r });
     cur = key(new Date());
     save('d', true);
-    toast(r === 'done' ? 'QUEST CLEARED' : 'QUEST SKIPPED', r === 'done' ? '+15 XP' : '−20 XP');
+    toast(r === 'done' ? 'QUEST CLEARED' : 'QUEST SKIPPED', r === 'done' ? (FAT ? '+7 XP (FATIGUED)' : '+15 XP') : '−20 XP', r === 'done' ? 'ding' : 'penalty');
     if (SY.token) {                       // push the result before the window closes
       for (let i = 0; i < 40 && syncing; i++) await sleep(150);
       await Promise.race([sync(), sleep(6000)]);

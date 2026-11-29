@@ -1,11 +1,31 @@
 {
   "manifest_version": 3,
   "name": "SYSTEM Tracker",
-  "version": "2.1.0",
-  "description": "Surprise workout quests, login greeting and Do Not Disturb for the SYSTEM tracker site.",
-  "permissions": ["alarms", "storage", "notifications"],
-  "background": { "service_worker": "background.js" },
-  "action": { "default_popup": "popup.html", "default_title": "SYSTEM" },
-  "externally_connectable": { "matches": ["https://zidansyam14.github.io/*"] },
-  "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" }
+  "version": "3.0.0",
+  "description": "Surprise workout quests, login greeting, Do Not Disturb and Lock the Fun for the SYSTEM tracker site.",
+  "permissions": [
+    "alarms",
+    "storage",
+    "notifications",
+    "declarativeNetRequest",
+    "tabs",
+    "offscreen"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "SYSTEM"
+  },
+  "externally_connectable": {
+    "matches": [
+      "https://zidansyam14.github.io/*"
+    ]
+  },
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
 }

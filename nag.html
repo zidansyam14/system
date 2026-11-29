@@ -17,12 +17,15 @@ body{display:flex;align-items:center;justify-content:center;min-height:100vh;mar
 .huge:disabled{opacity:.35;cursor:not-allowed;box-shadow:none}
 .nag .row{justify-content:center;margin-top:6px}
 .reward{color:var(--acc);margin:10px 0 0}
+#camBox{display:none;margin:0 auto 12px;width:min(320px,80vw)}
+#camv{width:100%;transform:scaleX(-1);border:1px solid var(--acc);box-shadow:var(--glow)}
 </style>
 </head>
 <body>
-<div class="card nag"><h2>Alert</h2><div id="q"></div></div>
+<div class="card nag"><h2>Alert</h2><div id="camBox"><video id="camv" playsinline muted></video><p id="camMsg" class="muted" style="margin:6px 0 0"></p></div><div id="q"></div></div>
 <div id="toast"><div class="t"></div><div class="s"></div></div>
 <script src="app.js"></script>
+<script src="cam.js"></script>
 <script src="nag.js"></script>
 </body>
 </html>
