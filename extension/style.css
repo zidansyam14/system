@@ -113,3 +113,7 @@ button:disabled{opacity:.35;cursor:not-allowed;box-shadow:none}
 .ach.on{opacity:1;border-color:var(--acc);box-shadow:var(--glow)}
 .ach.on b{color:#fff;text-shadow:0 0 6px var(--acc)}
 select.sel{font:inherit;color:#fff;background:var(--in);border:1px solid rgba(79,209,255,.4);padding:3px 6px;text-transform:none}
+/* overlay mode: page shows through */
+html.overlay,html.overlay body{background:transparent !important;color-scheme:normal}
+html.overlay body:before{display:none}
+html.overlay .card{background:rgba(6,20,40,.74);backdrop-filter:blur(2px)}

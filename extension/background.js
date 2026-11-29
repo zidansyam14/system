@@ -2,7 +2,7 @@
 // All pages (tracker, quest window, greeting) load from the GitHub Pages site below,
 // so pushing to the repo updates them. Only this file and popup.* live in the extension.
 const SITE = 'https://zidansyam14.github.io/system/';
-const DEF = { lockOn: false, lockSites: [], soundOn: true, voiceOn: true, greetOn: true, nagOn: true, nagStart: '16:00', nagEnd: '21:00', nagDays: [0, 1, 2, 3, 4, 5, 6], nagMin: 45, nagMax: 90, nagWarn: true, nagStrict: true };
+const DEF = { lockOn: false, lockSites: [], soundOn: true, voiceOn: true, overlayOn: false, greetOn: true, nagOn: true, nagStart: '16:00', nagEnd: '21:00', nagDays: [0, 1, 2, 3, 4, 5, 6], nagMin: 45, nagMax: 90, nagWarn: true, nagStrict: true };
 const MIN = 60000;
 const page = name => SITE + name + '?ext=' + chrome.runtime.id;
 
@@ -16,7 +16,7 @@ chrome.runtime.onStartup.addListener(async () => {   // Chrome started = login /
 ensureAlarm();
 
 async function state() {
-  const o = await chrome.storage.local.get(['cfg', 'next', 'warned', 'dndUntil', 'nagWin', 'snoozed']);
+  const o = await chrome.storage.local.get(['cfg', 'next', 'warned', 'dndUntil', 'nagWin', 'snoozed', 'nagOv']);
   o.cfg = Object.assign({}, DEF, o.cfg || {});
   return o;
 }
@@ -38,10 +38,45 @@ async function schedule(from) {
   await chrome.storage.local.set({ next: nextFrom(cfg, from), warned: false });
 }
 
+/* ---------- overlay mode: a see-through panel on top of the website you're on ---------- */
+function injectOverlay(src, full) {            // runs inside the web page
+  const old = document.getElementById('__system_overlay'); if (old) old.remove();
+  const wrap = document.createElement('div');
+  wrap.id = '__system_overlay';
+  wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(3,6,12,.45);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)';
+  const f = document.createElement('iframe');
+  f.src = src; f.allow = 'autoplay; camera'; f.setAttribute('allowtransparency', 'true');
+  f.style.cssText = 'border:0;background:transparent;color-scheme:normal;' + (full ? 'width:100vw;height:100vh' : 'width:min(600px,96vw);height:min(860px,96vh)');
+  wrap.appendChild(f);
+  (document.body || document.documentElement).appendChild(wrap);
+  f.focus();
+}
+function removeOverlayInPage() { const el = document.getElementById('__system_overlay'); if (el) el.remove(); return true; }
+function overlayInPage() { return !!document.getElementById('__system_overlay'); }
+// returns the tab id it drew on, or false (then the caller opens a normal window)
+async function tryOverlay(name, full) {
+  try {
+    const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
+    if (!win || !win.focused) return false;                          // you're in another app
+    const [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
+    if (!tab || !/^https?:/.test(tab.url || '')) return false;       // new tab, chrome:// pages: can't draw there
+    const src = chrome.runtime.getURL('overlay.html') + '#' + encodeURIComponent(page(name) + '&overlay=1');
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: injectOverlay, args: [src, !!full] });
+    return tab.id;
+  } catch (e) { return false; }
+}
+async function removeOverlay(tabId) {
+  try { await chrome.scripting.executeScript({ target: { tabId }, func: removeOverlayInPage }); } catch (e) {}
+}
+
 /* ---------- quest window ---------- */
 async function openNag() {
   const o = await state();
   if (o.nagWin) { try { await chrome.windows.get(o.nagWin); return; } catch (e) {} }
+  if (o.cfg.overlayOn && !o.cfg.nagStrict) {                         // strict mode always uses the fullscreen window
+    const tabId = await tryOverlay('nag.html', true);
+    if (tabId) { await chrome.storage.local.set({ nagOv: { tabId, t: Date.now() } }); playSound('alarm'); speak(['nag_arrived'], 2600); return; }
+  }
   const w = await chrome.windows.create({ url: page('nag.html'), type: 'popup', focused: true, state: 'fullscreen' });
   await chrome.storage.local.set({ nagWin: w.id });
   startEnforce();
@@ -74,6 +109,8 @@ chrome.windows.onRemoved.addListener(async id => {   // closed with X: strict br
 });
 
 async function openGreet() {
+  const { cfg } = await state();
+  if (cfg.overlayOn && await tryOverlay('greet.html', false)) return;
   await chrome.windows.create({ url: page('greet.html'), type: 'popup', width: 560, height: 800, focused: true });
 }
 
@@ -81,6 +118,14 @@ async function openGreet() {
 async function tick() {
   const o = await state(), now = Date.now();
   if (o.nagWin) { try { await chrome.windows.get(o.nagWin); if (!enfT) startEnforce(); return; } catch (e) { await chrome.storage.local.set({ nagWin: null }); } }
+  if (o.nagOv) {
+    let showing = false;
+    try { const [r] = await chrome.scripting.executeScript({ target: { tabId: o.nagOv.tabId }, func: overlayInPage }); showing = !!(r && r.result); } catch (e) {}
+    if (showing && now - o.nagOv.t < 30 * MIN) return;
+    await chrome.storage.local.set({ nagOv: null });
+    if (showing) await removeOverlay(o.nagOv.tabId);
+    return schedule(now);
+  }
   if (!o.cfg.nagOn) return;
   if (!o.next) return schedule(now);
   if (o.dndUntil && now < o.dndUntil) { if (o.next < o.dndUntil) await chrome.storage.local.set({ next: nextFrom(o.cfg, o.dndUntil), warned: false }); return; }
@@ -170,7 +215,10 @@ async function speak(parts, delay) {
 
 /* ---------- messages: from popup (internal) and from the site (external) ---------- */
 async function handle(msg, sender) {
-  const now = Date.now(), winId = sender && sender.tab ? sender.tab.windowId : null;
+  const now = Date.now(), inFrame = !!(sender && sender.frameId), tabId = sender && sender.tab ? sender.tab.id : null;
+  // a page inside an overlay must never close your browser window, only the overlay
+  const winId = sender && sender.tab && !inFrame && !(msg && msg.overlay) ? sender.tab.windowId : null;
+  const closeHere = async () => { if (winId !== null) chrome.windows.remove(winId).catch(() => {}); else if (tabId !== null) await removeOverlay(tabId); };
   switch (msg && msg.type) {
     case 'cfg': {
       const { cfg } = await chrome.storage.local.get('cfg');
@@ -178,15 +226,29 @@ async function handle(msg, sender) {
       break;
     }
     case 'nagDone':
-      await chrome.storage.local.set({ nagWin: null, snoozed: false }); await schedule(now);
-      if (winId !== null) chrome.windows.remove(winId).catch(() => {});
+      await chrome.storage.local.set({ nagWin: null, nagOv: null, snoozed: false }); await schedule(now);
+      await closeHere();
       break;
     case 'snooze':
-      await chrome.storage.local.set({ nagWin: null, snoozed: true, next: now + 10 * MIN, warned: true });
-      if (winId !== null) chrome.windows.remove(winId).catch(() => {});
+      await chrome.storage.local.set({ nagWin: null, nagOv: null, snoozed: true, next: now + 10 * MIN, warned: true });
+      await closeHere();
       break;
+    case 'closeOverlay': if (tabId !== null) await removeOverlay(tabId); break;
+    // overlays can't read the site's own storage (Chrome keeps it separate inside other websites),
+    // so the tracker leaves a copy here, and changes made in an overlay wait here until the tracker takes them back
+    case 'snap': if (msg.S && msg.S.days) await chrome.storage.local.set({ snap: msg.S }); break;
+    case 'getSnap': return { snap: (await chrome.storage.local.get('snap')).snap || null };
+    case 'overlayDay': {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(msg.key) || !msg.day) break;
+      const o = await chrome.storage.local.get(['snap', 'pend']), pend = o.pend || {};
+      pend[msg.key] = msg.day;
+      if (o.snap && o.snap.days) o.snap.days[msg.key] = msg.day;
+      await chrome.storage.local.set({ pend, snap: o.snap || null });
+      break;
+    }
+    case 'takePending': { const { pend } = await chrome.storage.local.get('pend'); await chrome.storage.local.set({ pend: {} }); return { pend: pend || null }; }
     case 'lockState': await chrome.storage.local.set({ lockActive: !!msg.active }); break;
-    case 'closeMe': if (winId !== null) chrome.windows.remove(winId).catch(() => {}); break;
+    case 'closeMe': await closeHere(); break;
     case 'dnd': await chrome.storage.local.set({ dndUntil: msg.until || 0 }); if (!msg.until) await schedule(now); break;
     case 'nagNow': await openNag(); break;
     case 'speak': await speak(msg.parts, msg.delay); break;

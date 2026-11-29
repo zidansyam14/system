@@ -4,10 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SYSTEM NOTICE</title>
+<script>if (/[?&]overlay=1/.test(location.search)) document.documentElement.classList.add('overlay');</script>
 <link rel="stylesheet" href="style.css">
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
 html,body{background:#03060c;color:#dcefff}
+html.overlay,html.overlay body{background:transparent !important}
 
 body{margin:0;min-height:100vh;display:flex}
 .g{width:min(500px,94vw);padding:28px 20px 18px;margin:auto}

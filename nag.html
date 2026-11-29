@@ -4,10 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SURPRISE QUEST</title>
+<script>if (/[?&]overlay=1/.test(location.search)) document.documentElement.classList.add('overlay');</script>
 <link rel="stylesheet" href="style.css">
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
 html,body{background:#03060c;color:#dcefff}
+html.overlay,html.overlay body{background:transparent !important}
 
 body{display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
 .nag{width:min(560px,92vw);text-align:center;padding:34px 24px 22px}

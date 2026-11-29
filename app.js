@@ -4,7 +4,7 @@ const DEF = {
   settings: { sodiumMax: 2000, potassiumMin: 3510, potassiumMax: 5000, sugarMax: 50, bodyWeight: 60, proteinPerKg: 1.6, waterGoal: 2000, glass: 250, bedtime: '22:30', mealGap: 3, wdays: [1, 3, 5], name: 'Player',
     nagOn: true, nagStart: '16:00', nagEnd: '21:00', nagDays: [0, 1, 2, 3, 4, 5, 6], nagMin: 45, nagMax: 90, nagWarn: true, nagStrict: true, greetOn: true,
     nagEx: ['push', 'situp', 'squat', 'plank'], nagReps: { push: 10, situp: 15, squat: 15, plank: 30 },
-    lockOn: true, lockSites: ['roblox.com'], soundOn: true, voiceOn: true, camOn: false, photoOn: false, job: '', title: '' },
+    lockOn: true, lockSites: ['roblox.com'], soundOn: true, voiceOn: true, overlayOn: false, camOn: false, photoOn: false, job: '', title: '' },
   habits: [
     { id: 'face', name: 'Facial massage' },
     { id: 'apple', name: '1 apple a day' },
@@ -61,10 +61,17 @@ function save(kind, localOnly) {
   DV++;
   if (kind && kind.includes('d')) { const d = S.days[cur]; if (d) d.u = now; }
   if (kind && kind.includes('s')) S.su = now;
+  if (OVERLAY) {                     // inside another website: our storage there is separate, so hand the change to the extension
+    if (S.days[cur]) { S.days[cur].u = S.days[cur].u || now; extSend({ type: 'overlayDay', key: cur, day: S.days[cur] }); }
+    return;
+  }
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
-  pushCfg();
+  pushCfg(); pushSnap();
   if (!localOnly) queuePush();
 }
+// give the extension a copy of the save, so overlays can show your real progress
+let snapT = null;
+function pushSnap() { if (!IS_EXT || OVERLAY) return; clearTimeout(snapT); snapT = setTimeout(() => extSend({ type: 'snap', S }), 800); }
 /* ---------- link to the SYSTEM extension ----------
    The extension opens these pages with ?ext=<its id>. We remember the id, then talk to it
    with chrome.runtime.sendMessage (allowed by "externally_connectable" in its manifest). */
@@ -87,11 +94,24 @@ function extSend(msg, cb) {
 }
 let lastCfg = '';
 function pushCfg() {
-  const s = S.settings, cfg = { nagOn: s.nagOn, nagStart: s.nagStart, nagEnd: s.nagEnd, nagDays: s.nagDays, nagMin: s.nagMin, nagMax: s.nagMax, nagWarn: s.nagWarn, nagStrict: s.nagStrict, greetOn: s.greetOn, lockOn: s.lockOn, lockSites: s.lockSites, soundOn: s.soundOn, voiceOn: s.voiceOn };
+  const s = S.settings, cfg = { nagOn: s.nagOn, nagStart: s.nagStart, nagEnd: s.nagEnd, nagDays: s.nagDays, nagMin: s.nagMin, nagMax: s.nagMax, nagWarn: s.nagWarn, nagStrict: s.nagStrict, greetOn: s.greetOn, lockOn: s.lockOn, lockSites: s.lockSites, soundOn: s.soundOn, voiceOn: s.voiceOn, overlayOn: s.overlayOn };
   const j = JSON.stringify(cfg);
   if (j !== lastCfg && extSend({ type: 'cfg', cfg })) lastCfg = j;
 }
 const IS_EXT = !!EXT_ID;
+// shown as a see-through panel on top of another website (overlay mode)
+const OVERLAY = new URLSearchParams(location.search).get('overlay') === '1';
+if (OVERLAY) document.documentElement.classList.add('overlay');
+// overlay pages wait for the extension's copy of the save; normal pages first take back changes made in overlays
+const READY = new Promise(res => {
+  if (OVERLAY) extSend({ type: 'getSnap' }, r => { if (r && r.snap && r.snap.days) { S = fill(r.snap); DV++; } res(); });
+  else if (IS_EXT) extSend({ type: 'takePending' }, r => {
+    const pend = r && r.pend;
+    if (pend) { for (const k in pend) { const x = S.days[k]; if (!x || (pend[k].u || 0) >= (x.u || 0)) S.days[k] = pend[k]; } DV++; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} queuePush(); }
+    pushSnap(); res();
+  });
+  else res();
+});
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -346,6 +366,7 @@ function greetParts(G) {                      // what the System says at login
   p.push(isWday(G.today) ? 'train_today' : 'rest_today', 'end_ready');
   return p;
 }
+function previewGreet() { extSend({ type: 'greet' }); }
 function testVoice() { const was = S.settings.voiceOn; S.settings.voiceOn = true; speak(greetParts(derive())); S.settings.voiceOn = was; }
 
 /* ---------- popups, one after another ---------- */
@@ -719,6 +740,7 @@ function rSettings() {
   <div class="card"><h2>Optional Features</h2><table>
     <tr><td>Sound effects<div class="muted">Dings for quests, level ups and bosses, plus the surprise-quest alarm</div></td><td><input type="checkbox" ${s.soundOn ? 'checked' : ''} data-change="setB('soundOn')"></td></tr>
     <tr><td>System voice<div class="muted">Spoken login greeting, surprise quest alert and event announcements</div></td><td><input type="checkbox" ${s.voiceOn ? 'checked' : ''} data-change="setB('voiceOn')"> <button class="sm" data-click="testVoice()">Test</button></td></tr>
+    <tr><td>Overlay mode<div class="muted">The greeting, and surprise quests when strict mode is off, appear as a see-through panel over the website you're on. Anywhere else (new tab, other apps) they open as a window like before.</div></td><td><input type="checkbox" ${s.overlayOn ? 'checked' : ''} data-change="setB('overlayOn')"> ${IS_EXT ? '<button class="sm" data-click="previewGreet()">Preview</button>' : ''}</td></tr>
     <tr><td>Camera rep counter<div class="muted">Surprise quests can count push-ups, squats and sit-ups with your webcam. Video never leaves your device. First use needs internet.</div></td><td><input type="checkbox" ${s.camOn ? 'checked' : ''} data-change="setB('camOn')"></td></tr>
     <tr><td>Photo Appraisal<div class="muted">Take a meal photo for the AI to estimate. The photo is sent to your AI provider.</div></td><td><input type="checkbox" ${s.photoOn ? 'checked' : ''} data-change="setB('photoOn')"></td></tr>
   </table></div>
@@ -964,6 +986,7 @@ function fill(o) {
   return o;
 }
 async function sync() {
+  if (OVERLAY) return;
   if (!SY.token || !SY.owner || !SY.repo || syncing) return;
   syncing = true; setSync('Syncing…');
   try {
@@ -1029,7 +1052,8 @@ document.addEventListener('change', e => { const el = e.target.closest('[data-ch
 render();
 setSync('');
 sync();
-pushCfg();   // tell the extension the current alarm settings
+READY.then(() => { if (!OVERLAY) render(); });
+if (!OVERLAY) pushCfg();   // tell the extension the current alarm settings
 // offline copy of the site (also used by the extension's quest and greeting windows)
 try { if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js'); } catch (e) {}
 window.addEventListener('online', () => sync());

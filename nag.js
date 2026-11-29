@@ -1,4 +1,5 @@
 // Surprise quest window. Uses S, day, save, sync, NAG_EX from app.js.
+READY.then(() => {
 const pool = S.settings.nagEx.filter(id => NAG_EX[id]);
 // your job class makes its exercises 3× more likely
 const JOB = JOBS[S.settings.job], weight = id => JOB && JOB.ex.includes(id) ? 3 : 1;
@@ -8,6 +9,7 @@ function pickEx() {
   for (const id of pool) { r -= weight(id); if (r < 0) return id; }
   return pool[pool.length - 1];
 }
+window.pickEx = pickEx;   // handy for testing
 const EX = pickEx();
 const E = NAG_EX[EX], GOAL = Math.max(1, +S.settings.nagReps[EX] || 10), TIMED = E.unit === 'sec';
 const MIN_MS = TIMED ? 0 : GOAL * 1500;        // can't press Done faster than ~1.5 s per rep
@@ -74,8 +76,8 @@ async function resolve(r) {
       await Promise.race([sync(), sleep(6000)]);
     } else await sleep(1200);
   }
-  extSend({ type: r === 'snooze' ? 'snooze' : 'nagDone' });   // the extension closes this window
-  setTimeout(() => window.close(), 800);
+  extSend({ type: r === 'snooze' ? 'snooze' : 'nagDone', overlay: OVERLAY });   // the extension closes this window or overlay
+  if (!OVERLAY) setTimeout(() => window.close(), 800);
 }
 document.addEventListener('keydown', e => {
   if (e.ctrlKey && e.shiftKey && e.code === 'KeyX') { e.preventDefault(); resolve('skip'); return; } // emergency exit
@@ -86,3 +88,5 @@ setInterval(() => { if (!TIMED && count >= GOAL) q(); }, 500); // unlocks Done o
 // fullscreen + keep-in-front is handled by the extension's background worker
 extSend({ type: 'status' }, o => { snoozed = !!(o && o.snoozed); q(); });
 q();
+
+});

@@ -43,11 +43,14 @@ function drawGreet() {
   document.getElementById('g_ok').onclick = closeMe;
   document.getElementById('g_open').onclick = () => { if (!extSend({ type: 'openTracker' })) window.open('index.html'); closeMe(); };
 }
-function closeMe() { extSend({ type: 'closeMe' }); setTimeout(() => window.close(), 300); }
+function closeMe() { if (OVERLAY) { extSend({ type: 'closeOverlay' }); return; } extSend({ type: 'closeMe' }); setTimeout(() => window.close(), 300); }
 render = drawGreet;
 let spoke = false;
 function greetVoice() { if (spoke) return; spoke = true; setTimeout(() => speak(greetParts(derive())), 600); }                       // app.js calls render() after a sync pulls new data
-extSend({ type: 'status' }, o => { alarm = o || {}; drawGreet(); greetVoice(); });
-if (!IS_EXT) greetVoice();
+READY.then(() => {
+  drawGreet();
+  extSend({ type: 'status' }, o => { alarm = o || {}; drawGreet(); greetVoice(); });
+  if (!IS_EXT) greetVoice();
+});
 document.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') closeMe(); });
 drawGreet();

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SYSTEM Tracker",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "Surprise workout quests, login greeting, Do Not Disturb and Lock the Fun for the SYSTEM tracker site.",
   "permissions": [
     "alarms",
@@ -9,7 +9,8 @@
     "notifications",
     "declarativeNetRequest",
     "tabs",
-    "offscreen"
+    "offscreen",
+    "scripting"
   ],
   "background": {
     "service_worker": "background.js"
@@ -27,5 +28,18 @@
     "16": "icon16.png",
     "48": "icon48.png",
     "128": "icon128.png"
-  }
+  },
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "overlay.html"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ]
 }
