@@ -53,17 +53,22 @@ function injectOverlay(src, full) {            // runs inside the web page
 }
 function removeOverlayInPage() { const el = document.getElementById('__system_overlay'); if (el) el.remove(); return true; }
 function overlayInPage() { return !!document.getElementById('__system_overlay'); }
-// returns the tab id it drew on, or false (then the caller opens a normal window)
-async function tryOverlay(name, full) {
+// returns the tab id it drew on, or false (then the caller opens a normal window).
+// needFocus: only for things that pop up on their own (quests); the greeting button doesn't need it,
+// because clicking the extension menu takes focus away from the page for a moment.
+async function tryOverlay(name, full, needFocus) {
+  const note = r => chrome.storage.local.set({ lastOverlay: { t: Date.now(), r } });
   try {
     const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
-    if (!win || !win.focused) return false;                          // you're in another app
+    if (!win) { note('no Chrome window open'); return false; }
+    if (needFocus && !win.focused) { note('you were in another app'); return false; }
     const [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
-    if (!tab || !/^https?:/.test(tab.url || '')) return false;       // new tab, chrome:// pages: can't draw there
+    if (!tab || !/^https?:/.test(tab.url || '')) { note('current tab is not a normal website'); return false; }
     const src = chrome.runtime.getURL('overlay.html') + '#' + encodeURIComponent(page(name) + '&overlay=1');
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: injectOverlay, args: [src, !!full] });
+    note('shown on ' + (new URL(tab.url).hostname));
     return tab.id;
-  } catch (e) { return false; }
+  } catch (e) { note('blocked: ' + ((e && e.message) || e)); return false; }
 }
 async function removeOverlay(tabId) {
   try { await chrome.scripting.executeScript({ target: { tabId }, func: removeOverlayInPage }); } catch (e) {}
@@ -74,7 +79,7 @@ async function openNag() {
   const o = await state();
   if (o.nagWin) { try { await chrome.windows.get(o.nagWin); return; } catch (e) {} }
   if (o.cfg.overlayOn && !o.cfg.nagStrict) {                         // strict mode always uses the fullscreen window
-    const tabId = await tryOverlay('nag.html', true);
+    const tabId = await tryOverlay('nag.html', true, true);
     if (tabId) { await chrome.storage.local.set({ nagOv: { tabId, t: Date.now() } }); playSound('alarm'); speak(['nag_arrived'], 2600); return; }
   }
   const w = await chrome.windows.create({ url: page('nag.html'), type: 'popup', focused: true, state: 'fullscreen' });
@@ -110,7 +115,7 @@ chrome.windows.onRemoved.addListener(async id => {   // closed with X: strict br
 
 async function openGreet() {
   const { cfg } = await state();
-  if (cfg.overlayOn && await tryOverlay('greet.html', false)) return;
+  if (cfg.overlayOn && await tryOverlay('greet.html', false, false)) return;
   await chrome.windows.create({ url: page('greet.html'), type: 'popup', width: 560, height: 800, focused: true });
 }
 
@@ -183,9 +188,17 @@ async function applyLockNow() {
     if (sites.length) (await chrome.tabs.query({})).forEach(t => { if (t.url && matches(t.url, sites)) toLockPage(t.id, t.url); });
   } catch (e) { console.warn('Lock update failed:', e && e.message); }
 }
+function shareId(id) {                       // runs in a tracker page
+  const u = new URL(location.href), q = u.searchParams.get('ext');
+  if (q && q !== id) { u.searchParams.set('ext', id); location.replace(u.href); return; }
+  if (localStorage.getItem('progress-tracker-ext') !== id) { localStorage.setItem('progress-tracker-ext', id); location.reload(); }
+}
 // a blocked page shows Chrome's error screen first; swap it for the System lock page
 chrome.tabs.onUpdated.addListener(async (id, info, tab) => {
   const u = info.url || (info.status === 'loading' ? tab.url : '');
+  if (info.status === 'complete' && (tab.url || '').startsWith(SITE)) {
+    chrome.scripting.executeScript({ target: { tabId: id }, func: shareId, args: [chrome.runtime.id] }).catch(() => {});
+  }
   if (!u || u.startsWith(SITE)) return;
   const sites = await lockedSites();
   if (sites.length && matches(u, sites)) toLockPage(id, u);
@@ -256,7 +269,8 @@ async function handle(msg, sender) {
     case 'openTracker': await chrome.tabs.create({ url: page('index.html') }); break;
   }
   const o = await state();
-  return { cfg: o.cfg, next: o.next, dndUntil: o.dndUntil, snoozed: !!o.snoozed, version: chrome.runtime.getManifest().version };
+  const { lastOverlay } = await chrome.storage.local.get('lastOverlay');
+  return { cfg: o.cfg, next: o.next, dndUntil: o.dndUntil, snoozed: !!o.snoozed, lastOverlay, version: chrome.runtime.getManifest().version };
 }
 chrome.runtime.onMessage.addListener((m, s, reply) => { if (m && m.target === 'offscreen') return; handle(m, s).then(reply); return true; });
 chrome.runtime.onMessageExternal.addListener((m, s, reply) => { handle(m, s).then(reply); return true; });

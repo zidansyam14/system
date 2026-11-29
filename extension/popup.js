@@ -7,6 +7,8 @@ function show(o) {
   else if (o.dndUntil && o.dndUntil > now) el.innerHTML = 'Do Not Disturb until <b>' + day(o.dndUntil) + fmt(o.dndUntil) + '</b>';
   else if (o.next) el.innerHTML = 'Next surprise quest around <b>' + day(o.next) + fmt(o.next) + '</b>';
   else el.textContent = 'Scheduling…';
+  const ov = document.getElementById('ov');
+  if (ov) ov.textContent = 'Overlay mode: ' + (o.cfg.overlayOn ? 'ON' : 'OFF (turn on in tracker → System)') + (o.lastOverlay ? ' · last: ' + o.lastOverlay.r : '') + ' · v' + (o.version || '');
   document.getElementById('off').style.display = o.dndUntil && o.dndUntil > now ? '' : 'none';
 }
 const send = m => chrome.runtime.sendMessage(m, show);
