@@ -1,26 +1,29 @@
 /* ---------- data ---------- */
 const KEY = 'progress-tracker-v1';
 const DEF = {
-  settings: { sodiumMax: 2000, potassiumMin: 3510, potassiumMax: 5000, sugarMax: 50, waterGoal: 2000, glass: 250, bedtime: '22:30', mealGap: 3, wdays: [1, 3, 5], name: 'Player',
-    nagOn: true, nagStart: '16:00', nagEnd: '21:00', nagDays: [0, 1, 2, 3, 4, 5, 6], nagMin: 45, nagMax: 90, nagWarn: true, nagStrict: true,
+  settings: { sodiumMax: 2000, potassiumMin: 3510, potassiumMax: 5000, sugarMax: 50, bodyWeight: 60, proteinPerKg: 1.6, waterGoal: 2000, glass: 250, bedtime: '22:30', mealGap: 3, wdays: [1, 3, 5], name: 'Player',
+    nagOn: true, nagStart: '16:00', nagEnd: '21:00', nagDays: [0, 1, 2, 3, 4, 5, 6], nagMin: 45, nagMax: 90, nagWarn: true, nagStrict: true, greetOn: true,
     nagEx: ['push', 'situp', 'squat', 'plank'], nagReps: { push: 10, situp: 15, squat: 15, plank: 30 } },
   habits: [
     { id: 'face', name: 'Facial massage' },
     { id: 'apple', name: '1 apple a day' },
     { id: 'sleep', name: 'Sleep 7–9 hours' },
-    { id: 'stretch', name: 'Stretch 10 min' },
-    { id: 'protein', name: 'Protein in every meal' }
+    { id: 'stretch', name: 'Stretch 10 min' }
   ],
   levels: { push: 1, pull: 0, legs: 1, core: 0, glutes: 0 },
   presets: [
-    { name: 'Apple (medium)', na: 2, k: 195, sg: 0 },
-    { name: 'Banana (medium)', na: 1, k: 420, sg: 0 },
-    { name: 'Egg (large)', na: 70, k: 70, sg: 0 },
-    { name: 'Rice (1 cup cooked)', na: 2, k: 55, sg: 0 },
-    { name: 'Potato (medium)', na: 15, k: 900, sg: 0 },
-    { name: 'Spinach (1 cup cooked)', na: 125, k: 840, sg: 0 },
-    { name: 'Coconut water (1 cup)', na: 250, k: 600, sg: 0 },
-    { name: 'Sweet iced tea (1 glass)', na: 10, k: 50, sg: 20 }
+    { name: 'Apple (medium)', na: 2, k: 195, sg: 0, pr: 0.5 },
+    { name: 'Banana (medium)', na: 1, k: 420, sg: 0, pr: 1.3 },
+    { name: 'Egg (large)', na: 70, k: 70, sg: 0, pr: 6 },
+    { name: 'Rice (1 cup cooked)', na: 2, k: 55, sg: 0, pr: 4 },
+    { name: 'Potato (medium)', na: 15, k: 900, sg: 0, pr: 4 },
+    { name: 'Spinach (1 cup cooked)', na: 125, k: 840, sg: 0, pr: 5 },
+    { name: 'Coconut water (1 cup)', na: 250, k: 600, sg: 0, pr: 2 },
+    { name: 'Sweet iced tea (1 glass)', na: 10, k: 50, sg: 20, pr: 0 },
+    { name: 'Tempe (100 g)', na: 10, k: 410, sg: 0, pr: 19 },
+    { name: 'Tahu (100 g)', na: 10, k: 120, sg: 0, pr: 8 },
+    { name: 'Chicken breast (100 g cooked)', na: 75, k: 255, sg: 0, pr: 31 },
+    { name: 'Milk (250 ml)', na: 105, k: 350, sg: 0, pr: 8 }
   ],
   days: {}, maxLv: null, seenLv: 1, qdone: '', su: 0
 };
@@ -48,6 +51,9 @@ for (const k in DEF) if (S[k] === undefined) S[k] = JSON.parse(JSON.stringify(DE
 for (const k in DEF.settings) if (S.settings[k] === undefined) S.settings[k] = DEF.settings[k];
 for (const k in DEF.levels) if (S.levels[k] === undefined) S.levels[k] = 0;
 for (const k in DEF.settings.nagReps) if (S.settings.nagReps[k] === undefined) S.settings.nagReps[k] = DEF.settings.nagReps[k];
+// older saves: give built-in quick items their protein value, and add the new ones
+DEF.presets.forEach(dp => { const p = S.presets.find(x => x.name === dp.name); if (!p) S.presets.push(Object.assign({}, dp)); else if (p.pr === undefined) p.pr = dp.pr; });
+function pGoal() { return Math.round((+S.settings.bodyWeight || 0) * (+S.settings.proteinPerKg || 0)); }
 // kind: 'd' = today's day changed, 's' = settings/levels changed, undefined = other
 function save(kind, localOnly) {
   const now = Date.now();
@@ -57,17 +63,33 @@ function save(kind, localOnly) {
   pushCfg();
   if (!localOnly) queuePush();
 }
-/* settings the background alarm worker needs (extension only) */
+/* ---------- link to the SYSTEM extension ----------
+   The extension opens these pages with ?ext=<its id>. We remember the id, then talk to it
+   with chrome.runtime.sendMessage (allowed by "externally_connectable" in its manifest). */
+const EXT_ID = (() => {
+  try {
+    const q = new URLSearchParams(location.search).get('ext');
+    if (q) { localStorage.setItem('progress-tracker-ext', q); return q; }
+    return localStorage.getItem('progress-tracker-ext') || '';
+  } catch (e) { return ''; }
+})();
+function extSend(msg, cb) {
+  try {
+    if (EXT_ID && window.chrome && chrome.runtime && chrome.runtime.sendMessage) {
+      chrome.runtime.sendMessage(EXT_ID, msg, r => { void chrome.runtime.lastError; if (cb) cb(r || null); });
+      return true;
+    }
+  } catch (e) {}
+  if (cb) cb(null);
+  return false;
+}
 let lastCfg = '';
 function pushCfg() {
-  try {
-    if (!(window.chrome && chrome.storage && chrome.storage.local)) return;
-    const s = S.settings, cfg = { nagOn: s.nagOn, nagStart: s.nagStart, nagEnd: s.nagEnd, nagDays: s.nagDays, nagMin: s.nagMin, nagMax: s.nagMax, nagWarn: s.nagWarn, nagStrict: s.nagStrict };
-    const j = JSON.stringify(cfg);
-    if (j !== lastCfg) { lastCfg = j; chrome.storage.local.set({ cfg }); }
-  } catch (e) {}
+  const s = S.settings, cfg = { nagOn: s.nagOn, nagStart: s.nagStart, nagEnd: s.nagEnd, nagDays: s.nagDays, nagMin: s.nagMin, nagMax: s.nagMax, nagWarn: s.nagWarn, nagStrict: s.nagStrict, greetOn: s.greetOn };
+  const j = JSON.stringify(cfg);
+  if (j !== lastCfg && extSend({ type: 'cfg', cfg })) lastCfg = j;
 }
-const IS_EXT = !!(window.chrome && chrome.runtime && chrome.runtime.id);
+const IS_EXT = !!EXT_ID;
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -82,9 +104,9 @@ let cur = key(new Date()), tab = 'today';
 function day(k = cur) { return S.days[k] || (S.days[k] = { h: {}, water: 0, foods: [], lastMeal: '', wo: {} }); }
 function peek(k) { return S.days[k]; }
 function tot(d) {
-  let na = 0, k = 0, sg = 0;
-  (d.foods || []).forEach(f => { na += +f.na || 0; k += +f.k || 0; sg += +f.sg || 0; });
-  return { na, k, sg: Math.round(sg * 10) / 10 };
+  let na = 0, k = 0, sg = 0, pr = 0;
+  (d.foods || []).forEach(f => { na += +f.na || 0; k += +f.k || 0; sg += +f.sg || 0; pr += +f.pr || 0; });
+  return { na, k, sg: Math.round(sg * 10) / 10, pr: Math.round(pr * 10) / 10 };
 }
 function mealOk(d) {
   if (!d || !d.lastMeal) return null;
@@ -96,7 +118,7 @@ function mealOk(d) {
 function checks(d) {
   if (!d) return [];
   const s = S.settings, t = tot(d), out = S.habits.map(h => !!(d.h && d.h[h.id]));
-  out.push(t.na <= s.sodiumMax, t.sg <= s.sugarMax, d.water >= s.waterGoal, mealOk(d) === true);
+  out.push(t.na <= s.sodiumMax, t.sg <= s.sugarMax, t.pr >= pGoal(), d.water >= s.waterGoal, mealOk(d) === true);
   return out;
 }
 function touched(d) { return d && ((d.foods && d.foods.length) || d.water || d.lastMeal || Object.values(d.h || {}).some(Boolean)); }
@@ -178,6 +200,7 @@ function rToday() {
   const auto = [
     ['Sodium under ' + s.sodiumMax + ' mg', t.na <= s.sodiumMax],
     ['Added sugar under ' + s.sugarMax + ' g', t.sg <= s.sugarMax],
+    ['Protein ' + pGoal() + ' g', t.pr >= pGoal()],
     ['Water ' + (s.waterGoal / 1000) + ' L', d.water >= s.waterGoal],
     ['No heavy meal ' + s.mealGap + 'h before bed', mo]
   ];
@@ -187,6 +210,7 @@ function rToday() {
     <p class="sysmsg">${cur === key(new Date()) ? 'The <b>daily quest</b> has arrived.' : 'Quest log for this day.'}</p>
     ${meter('Sodium', t.na, s.sodiumMax, 'mg', 'max')}
     ${rangeMeter('Potassium', t.k, s.potassiumMin, s.potassiumMax, 'mg')}
+    ${meter('Protein', t.pr, pGoal(), 'g')}
     ${meter('Added sugar', t.sg, s.sugarMax, 'g', 'max')}
     ${meter('Water', d.water, s.waterGoal, 'ml')}
     <div class="row" style="margin-top:6px">
@@ -273,16 +297,17 @@ function rFood() {
   const d = day(), t = tot(d), s = S.settings;
   return `
   <div class="card"><h2>Skill: Appraisal</h2>
-    <p class="sysmsg">Describe what you ate. The System estimates it.</p>
+    <p class="sysmsg">Describe what you ate. The System estimates sodium, potassium, sugar and protein.</p>
     <div class="row"><input type="text" id="ai_in" placeholder="e.g. nasi goreng + es teh manis" style="flex:1 1 220px" value="${esc(AIQ.text || '')}">
       <button class="pri" data-click="appraise()" ${AIQ.busy ? 'disabled' : ''}>${AIQ.busy ? 'Appraising…' : 'Appraise'}</button></div>
     ${AI.key ? '' : '<p class="muted warn" style="margin:8px 0 0">Needs an AI key first: System tab → AI Appraisal.</p>'}
     ${AIQ.err ? `<p class="bad" style="margin:8px 0 0">${esc(AIQ.err)}</p>` : ''}
-    ${AIQ.items && AIQ.items.length ? `<table style="margin-top:10px"><tr><th>Item</th><th>Sodium mg</th><th>Potassium mg</th><th>Added sugar g</th><th></th></tr>
+    ${AIQ.items && AIQ.items.length ? `<table style="margin-top:10px"><tr><th>Item</th><th>Sodium mg</th><th>Potassium mg</th><th>Added sugar g</th><th>Protein g</th><th></th></tr>
       ${AIQ.items.map((it, i) => `<tr><td>${esc(it.name)}${it.portion ? `<div class="muted">${esc(it.portion)}</div>` : ''}</td>
         <td><input type="number" min="0" value="${it.na}" style="width:76px" data-change="aiEdit(${i},'na',+this.value)"></td>
         <td><input type="number" min="0" value="${it.k}" style="width:76px" data-change="aiEdit(${i},'k',+this.value)"></td>
         <td><input type="number" min="0" value="${it.sg}" style="width:64px" data-change="aiEdit(${i},'sg',+this.value)"></td>
+        <td><input type="number" min="0" value="${it.pr}" style="width:64px" data-change="aiEdit(${i},'pr',+this.value)"></td>
         <td><button class="x" data-click="aiDrop(${i})">✕</button></td></tr>`).join('')}</table>
       <p class="muted" style="margin:6px 0 8px">Confidence: <b>${esc(AIQ.conf || '?')}</b>${AIQ.note ? ' · ' + esc(AIQ.note) : ''}. These are estimates. Fix any number before adding.</p>
       <div class="row"><button class="pri" data-click="aiAdd()">Add to log</button><button data-click="aiClear()">Discard</button></div>` : ''}
@@ -293,6 +318,7 @@ function rFood() {
       <input type="number" id="fna" placeholder="Na mg" min="0">
       <input type="number" id="fk" placeholder="K mg" min="0">
       <input type="number" id="fsg" placeholder="Sugar g" min="0">
+      <input type="number" id="fpr" placeholder="Protein g" min="0">
       <button class="pri" data-click="addFood()">Add</button>
     </div>
     <label class="muted" style="display:block;margin-top:8px"><input type="checkbox" id="fsave"> Also save as a quick button</label>
@@ -300,20 +326,20 @@ function rFood() {
     <p class="muted" style="margin:10px 0 0">Packaged food: "Natrium" on the label is sodium in mg, "Gula" is sugar in g. Multiply by servings eaten. Only count <b>added</b> sugar: sugar inside whole fruit and plain milk doesn't count toward the limit. Quick-button values are rough averages.</p>
   </div>
   <div class="card"><h2>Meal Log</h2>
-    <p class="sysmsg">Sodium <span class="${t.na > s.sodiumMax ? 'bad' : ''}">${t.na} mg</span> · Potassium ${t.k} mg · Added sugar <span class="${t.sg > s.sugarMax ? 'bad' : ''}">${t.sg} g</span></p>
-    ${d.foods.length ? `<table><tr><th>Food</th><th>Na mg</th><th>K mg</th><th>Sugar g</th><th></th></tr>
-      ${d.foods.map((f, i) => `<tr><td>${esc(f.name)}${f.ai ? ' <span class="tag">AI</span>' : ''}</td><td>${f.na}</td><td>${f.k}</td><td>${f.sg || 0}</td><td style="text-align:right"><button class="x" data-click="delFood(${i})">✕</button></td></tr>`).join('')}</table>`
+    <p class="sysmsg">Sodium <span class="${t.na > s.sodiumMax ? 'bad' : ''}">${t.na} mg</span> · Potassium ${t.k} mg · Added sugar <span class="${t.sg > s.sugarMax ? 'bad' : ''}">${t.sg} g</span> · Protein <span class="${t.pr >= pGoal() ? 'ok' : ''}">${t.pr} g</span></p>
+    ${d.foods.length ? `<table><tr><th>Food</th><th>Na mg</th><th>K mg</th><th>Sugar g</th><th>Prot g</th><th></th></tr>
+      ${d.foods.map((f, i) => `<tr><td>${esc(f.name)}${f.ai ? ' <span class="tag">AI</span>' : ''}</td><td>${f.na}</td><td>${f.k}</td><td>${f.sg || 0}</td><td>${f.pr || 0}</td><td style="text-align:right"><button class="x" data-click="delFood(${i})">✕</button></td></tr>`).join('')}</table>`
       : '<span class="muted">Nothing logged yet.</span>'}
   </div>`;
 }
 function addFood() {
-  const name = $('#fn').value.trim(), na = Math.max(0, +$('#fna').value || 0), k = Math.max(0, +$('#fk').value || 0), sg = Math.max(0, +$('#fsg').value || 0);
+  const name = $('#fn').value.trim(), na = Math.max(0, +$('#fna').value || 0), k = Math.max(0, +$('#fk').value || 0), sg = Math.max(0, +$('#fsg').value || 0), pr = Math.max(0, +$('#fpr').value || 0);
   if (!name) { $('#fn').focus(); return; }
-  day().foods.push({ name, na, k, sg });
-  if ($('#fsave').checked && !S.presets.some(p => p.name === name)) S.presets.push({ name, na, k, sg }), S.su = Date.now();
+  day().foods.push({ name, na, k, sg, pr });
+  if ($('#fsave').checked && !S.presets.some(p => p.name === name)) S.presets.push({ name, na, k, sg, pr }), S.su = Date.now();
   save('d'); render();
 }
-function addPreset(i) { const p = S.presets[i]; day().foods.push({ name: p.name, na: p.na, k: p.k, sg: p.sg || 0 }); save('d'); render(); }
+function addPreset(i) { const p = S.presets[i]; day().foods.push({ name: p.name, na: p.na, k: p.k, sg: p.sg || 0, pr: p.pr || 0 }); save('d'); render(); }
 function delFood(i) { day().foods.splice(i, 1); save('d'); render(); }
 
 /* ---------- progress ---------- */
@@ -373,6 +399,7 @@ function rProgress() {
   <div class="card"><h2>30-Day Log</h2><div class="heat">${heat}</div>
     <p class="muted" style="margin:8px 0 0">Brighter = more habits done. Blue outline = today.</p></div>
   <div class="card"><h2>Sodium mg</h2>${chart(k14, k14.map(k => peek(k) ? tot(peek(k)).na : 0), s.sodiumMax, 'var(--blue)', true)}</div>
+  <div class="card"><h2>Protein g</h2>${chart(k14, k14.map(k => peek(k) ? tot(peek(k)).pr : 0), pGoal(), 'var(--acc)', false)}</div>
   <div class="card"><h2>Added sugar g</h2>${chart(k14, k14.map(k => peek(k) ? tot(peek(k)).sg : 0), s.sugarMax, 'var(--warn)', true)}</div>
   <div class="card"><h2>Potassium mg</h2>${chart(k14, k14.map(k => peek(k) ? tot(peek(k)).k : 0), s.potassiumMin, '#7be3ff', false)}</div>
   <div class="card"><h2>Water ml</h2>${chart(k14, k14.map(k => peek(k) ? peek(k).water : 0), s.waterGoal, 'var(--blue)', false)}</div>
@@ -392,6 +419,8 @@ function rSettings() {
     ${num('sodiumMax', 'Sodium limit (mg)', s.sodiumMax, 'WHO: under 2000 mg (= 5 g salt)')}
     ${num('potassiumMin', 'Potassium minimum (mg)', s.potassiumMin, 'WHO: at least 3510 mg')}
     ${num('potassiumMax', 'Potassium maximum (mg)', s.potassiumMax)}
+    ${num('bodyWeight', 'Body weight (kg)', s.bodyWeight)}
+    ${num('proteinPerKg', 'Protein per kg body weight (g)', s.proteinPerKg, 'Goal today: ' + pGoal() + ' g. About 1.6 g/kg is a common target for building muscle.')}
     ${num('sugarMax', 'Added sugar limit (g)', s.sugarMax, 'WHO: under 10% of calories (about 50 g on 2000 kcal), ideally under 25 g')}
     ${num('waterGoal', 'Water goal (ml)', s.waterGoal)}
     ${num('glass', 'Glass size (ml)', s.glass)}
@@ -404,7 +433,7 @@ function rSettings() {
     <div class="row" style="margin-top:8px"><input type="text" id="hn" placeholder="New habit" style="flex:1"><button class="pri" data-click="addHabit()">Add</button></div>
   </div>
   <div class="card"><h2>Quick Items</h2>
-    ${S.presets.map((p, i) => `<div class="habit"><span>${esc(p.name)}</span><span class="muted">Na ${p.na} · K ${p.k} · Sugar ${p.sg || 0}</span><button class="x" style="margin-left:auto" data-click="delPreset(${i})">✕</button></div>`).join('')}
+    ${S.presets.map((p, i) => `<div class="habit"><span>${esc(p.name)}</span><span class="muted">Na ${p.na} · K ${p.k} · Sugar ${p.sg || 0} · Prot ${p.pr || 0}</span><button class="x" style="margin-left:auto" data-click="delPreset(${i})">✕</button></div>`).join('')}
   </div>
   <div class="card"><h2>Workout Alarms</h2>
     ${IS_EXT ? '' : '<p class="sysmsg warn">Alarms only run in the Chrome extension. Settings here still sync to it.</p>'}
@@ -415,6 +444,7 @@ function rSettings() {
     ${num('nagMin', 'Minimum minutes between alarms', s.nagMin)}
     ${num('nagMax', 'Maximum minutes between alarms', s.nagMax, 'Each alarm lands at a random time in this gap.')}
     <tr><td>1-minute warning<div class="muted">Notification with a "postpone 30 min" button</div></td><td><input type="checkbox" ${s.nagWarn ? 'checked' : ''} data-change="setB('nagWarn')"></td></tr>
+    <tr><td>Login greeting<div class="muted">System notice when Chrome starts (after boot / login)</div></td><td><input type="checkbox" ${s.greetOn ? 'checked' : ''} data-change="setB('greetOn')"></td></tr>
     <tr><td>Strict mode<div class="muted">Window jumps back to the front if you click away</div></td><td><input type="checkbox" ${s.nagStrict ? 'checked' : ''} data-change="setB('nagStrict')"></td></tr>
     ${Object.entries(NAG_EX).map(([id, e]) => `<tr><td><label><input type="checkbox" ${s.nagEx.includes(id) ? 'checked' : ''} data-change="nex('${id}')"> ${e.name}</label></td><td><input type="number" min="1" value="${s.nagReps[id]}" data-change="nrep('${id}',+this.value)"> ${e.unit}</td></tr>`).join('')}
     </table>
@@ -501,9 +531,10 @@ Interpret Indonesian dish and brand names (e.g. nasi goreng, Indomie goreng, es 
 Split it into distinct items. For each item estimate:
 - na: sodium in mg
 - k: potassium in mg
+- pr: protein in grams
 - sg: ADDED/FREE sugar in grams (sugar added by cook or manufacturer, syrups, honey, kecap manis, sweetened drinks, fruit juice). Do NOT count sugar naturally inside whole fruit, vegetables or plain milk.
 Reply with JSON only, no other text:
-{"items":[{"name":"...","portion":"...","na":0,"k":0,"sg":0}],"confidence":"low|medium|high","note":"one short sentence on the biggest uncertainty"}`;
+{"items":[{"name":"...","portion":"...","na":0,"k":0,"sg":0,"pr":0}],"confidence":"low|medium|high","note":"one short sentence on the biggest uncertainty"}`;
 }
 async function geminiModels() {
   const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': AI.key } });
@@ -522,7 +553,7 @@ async function callGemini(model, prompt) {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': AI.key },
     body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } })
   });
-  if (!r.ok) { const e = new Error(r.status === 429 ? 'rate limit or no free quota for ' + model : 'Gemini error ' + r.status); e.status = r.status; throw e; }
+  if (!r.ok) { const e = new Error(r.status === 429 ? 'rate limit or no free quota for ' + model : r.status === 503 || r.status === 500 ? 'Gemini is overloaded right now (' + r.status + '), try again in a minute' : 'Gemini error ' + r.status); e.status = r.status; throw e; }
   const j = await r.json();
   const parts = (((j.candidates || [])[0] || {}).content || {}).parts || [];
   return parts.filter(p => !p.thought).map(p => p.text || '').join('');
@@ -548,18 +579,32 @@ async function appraise() {
     let raw;
     if (AI.provider === 'claude') raw = await callClaude(prompt);
     else {
-      const tries = AI.model ? [AI.model] : (await geminiModels()).slice(0, 5);
-      if (!tries.length) throw new Error('no usable Gemini model found for this key');
-      let lastErr;
-      for (const m of tries) {
-        try { raw = await callGemini(m, prompt); if (!AI.model) { AI.model = m; saveAI(); } break; }
-        catch (e) { lastErr = e; if (![429, 403, 404].includes(e.status)) throw e; }
+      const SOFT = [429, 403, 404, 500, 503];          // errors where another try or model may work
+      const wait = ms => new Promise(r => setTimeout(r, ms));
+      const once = async m => {
+        try { return await callGemini(m, prompt); }
+        catch (e) { if (e.status === 503 || e.status === 500) { await wait(2500); return await callGemini(m, prompt); } throw e; }
+      };
+      let lastErr, tried = [];
+      const attempt = async list => {
+        for (const m of list) {
+          if (tried.includes(m)) continue;
+          tried.push(m);
+          try { raw = await once(m); if (AI.model !== m) { AI.model = m; saveAI(); } return; }
+          catch (e) { lastErr = e; if (!SOFT.includes(e.status)) throw e; }
+        }
+      };
+      if (AI.model) await attempt([AI.model]);          // the model that worked last time
+      if (raw === undefined) {                           // fall back to other available models
+        const list = (await geminiModels()).slice(0, 5);
+        if (!list.length && !lastErr) throw new Error('no usable Gemini model found for this key');
+        await attempt(list);
       }
       if (raw === undefined) throw lastErr;
     }
     const json = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
     const n = v => Math.max(0, Math.round((+v || 0) * 10) / 10);
-    AIQ.items = (json.items || []).map(it => ({ name: String(it.name || 'item').slice(0, 60), portion: String(it.portion || '').slice(0, 60), na: Math.round(n(it.na)), k: Math.round(n(it.k)), sg: n(it.sg) }));
+    AIQ.items = (json.items || []).map(it => ({ name: String(it.name || 'item').slice(0, 60), portion: String(it.portion || '').slice(0, 60), na: Math.round(n(it.na)), k: Math.round(n(it.k)), sg: n(it.sg), pr: n(it.pr) }));
     AIQ.conf = json.confidence || ''; AIQ.note = String(json.note || '').replace(/\.+$/, '');
     if (!AIQ.items.length) AIQ.err = 'The AI returned nothing. Try describing the meal differently.';
   } catch (e) {
@@ -572,7 +617,7 @@ function aiDrop(i) { AIQ.items.splice(i, 1); render(); }
 function aiClear() { AIQ.items = null; AIQ.text = ''; AIQ.err = ''; render(); }
 function aiAdd() {
   const d = day();
-  AIQ.items.forEach(it => d.foods.push({ name: it.name + (it.portion ? ' (' + it.portion + ')' : ''), na: it.na, k: it.k, sg: it.sg, ai: 1 }));
+  AIQ.items.forEach(it => d.foods.push({ name: it.name + (it.portion ? ' (' + it.portion + ')' : ''), na: it.na, k: it.k, sg: it.sg, pr: it.pr, ai: 1 }));
   aiClear(); save('d'); render(); toast('ITEMS LOGGED', 'Appraisal results added.');
 }
 
@@ -637,7 +682,7 @@ async function sync() {
       if (w.status !== 409 && w.status !== 422) throw new Error(w.status === 403 ? 'token cannot write (403)' : 'GitHub error ' + w.status);
     }
     throw new Error('kept conflicting, try again');
-  } catch (e) { syncing = false; setSync('Sync failed: ' + (e.message || e)); }
+  } catch (e) { syncing = false; setSync(navigator.onLine === false ? 'Offline. Will sync when you are back online.' : 'Sync failed: ' + (e.message || e)); }
 }
 function finishSync(changed) {
   syncing = false; SY.last = Date.now(); saveSY(); setSync('Synced.');
@@ -682,3 +727,7 @@ document.addEventListener('change', e => { const el = e.target.closest('[data-ch
 render();
 setSync('');
 sync();
+pushCfg();   // tell the extension the current alarm settings
+// offline copy of the site (also used by the extension's quest and greeting windows)
+try { if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js'); } catch (e) {}
+window.addEventListener('online', () => sync());

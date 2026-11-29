@@ -17,5 +17,6 @@ document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
 });
 document.getElementById('off').onclick = () => send({ type: 'dnd', until: 0 });
 document.getElementById('now').onclick = () => { send({ type: 'nagNow' }); window.close(); };
-document.getElementById('open').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('index.html') });
+document.getElementById('greet').onclick = () => { send({ type: 'greet' }); window.close(); };
+document.getElementById('open').onclick = () => send({ type: 'openTracker' });
 send({ type: 'status' });
