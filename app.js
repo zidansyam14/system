@@ -54,7 +54,24 @@ for (const k in DEF.levels) if (S.levels[k] === undefined) S.levels[k] = 0;
 for (const k in DEF.settings.nagReps) if (S.settings.nagReps[k] === undefined) S.settings.nagReps[k] = DEF.settings.nagReps[k];
 // older saves: give built-in quick items their protein value, and add the new ones
 DEF.presets.forEach(dp => { const p = S.presets.find(x => x.name === dp.name); if (!p) S.presets.push(Object.assign({}, dp)); else if (p.pr === undefined) p.pr = dp.pr; });
-function pGoal() { return Math.round((+S.settings.bodyWeight || 0) * (+S.settings.proteinPerKg || 0)); }
+/* ---------- dated targets: a change applies from today on, past days keep the targets they had ---------- */
+const TKEYS = ['sodiumMax', 'potassiumMin', 'potassiumMax', 'sugarMax', 'waterGoal', 'bodyWeight', 'proteinPerKg', 'mealGap', 'bedtime'];
+function targetsNow() { const t = {}; TKEYS.forEach(x => { t[x] = S.settings[x]; }); t.habits = S.habits.map(h => ({ id: h.id, name: h.name })); return t; }
+if (!Array.isArray(S.tHist) || !S.tHist.length) S.tHist = [{ from: '', t: targetsNow() }];   // older saves: history so far used these
+function recordT() {                          // call after a target or the habit list changes
+  const today = key(new Date()), t = targetsNow();
+  if (!Array.isArray(S.tHist) || !S.tHist.length) S.tHist = [{ from: '', t }];
+  const last = S.tHist.reduce((a, e) => (e.from > a.from ? e : a));
+  if (last.from === today) last.t = t; else S.tHist.push({ from: today, t });
+}
+function T(k) {                               // targets that were in effect on day k (today and later: current settings)
+  const now = targetsNow();
+  if (!k || k >= key(new Date()) || !Array.isArray(S.tHist)) return now;
+  let best = null;
+  S.tHist.forEach(e => { if (e.from <= k && (!best || e.from >= best.from)) best = e; });
+  return best ? Object.assign({}, now, best.t) : now;
+}
+function pGoal(k) { const t = T(k); return Math.round((+t.bodyWeight || 0) * (+t.proteinPerKg || 0)); }
 // kind: 'd' = today's day changed, 's' = settings/levels changed, undefined = other
 function save(kind, localOnly) {
   const now = Date.now();
@@ -130,22 +147,23 @@ function tot(d) {
   (d.foods || []).forEach(f => { na += +f.na || 0; k += +f.k || 0; sg += +f.sg || 0; pr += +f.pr || 0; });
   return { na, k, sg: Math.round(sg * 10) / 10, pr: Math.round(pr * 10) / 10 };
 }
-function mealOk(d) {
+function mealOk(d, k) {
   if (!d || !d.lastMeal) return null;
-  let bed = mins(S.settings.bedtime), meal = mins(d.lastMeal);
+  const t = T(k);
+  let bed = mins(t.bedtime), meal = mins(d.lastMeal);
   if (bed < 720) bed += 1440;      // bedtime after midnight
   if (meal < 300) meal += 1440;    // meal after midnight (before 5am)
-  return bed - meal >= S.settings.mealGap * 60;
+  return bed - meal >= t.mealGap * 60;
 }
-function checks(d) {
+function checks(d, k) {
   if (!d) return [];
-  const s = S.settings, t = tot(d), out = S.habits.map(h => !!(d.h && d.h[h.id]));
-  out.push(t.na <= s.sodiumMax, t.sg <= s.sugarMax, t.pr >= pGoal(), d.water >= s.waterGoal, mealOk(d) === true);
+  const s = T(k), t = tot(d), out = s.habits.map(h => !!(d.h && d.h[h.id]));
+  out.push(t.na <= s.sodiumMax, t.sg <= s.sugarMax, t.pr >= pGoal(k), d.water >= s.waterGoal, mealOk(d, k) === true);
   return out;
 }
 function touched(d) { return d && ((d.foods && d.foods.length) || d.water || d.lastMeal || Object.values(d.h || {}).some(Boolean)); }
-function score(d) { if (!touched(d)) return null; const c = checks(d); return c.filter(Boolean).length / c.length; }
-function perfect(d) { return touched(d) && checks(d).every(Boolean); }
+function score(d, k) { if (!touched(d)) return null; const c = checks(d, k); return c.filter(Boolean).length / c.length; }
+function perfect(d, k) { return touched(d) && checks(d, k).every(Boolean); }
 function isWday(k) { return S.settings.wdays.includes(parse(k).getDay()); }
 
 /* ---------- XP / level ---------- */
@@ -228,7 +246,7 @@ function derive() {
   let prev = null, k = start, guard = 0;
   while (k <= today && guard++ < 4000) {
     const d = peek(k), isToday = k === today, t = d ? tot(d) : { na: 0, sg: 0, pr: 0 };
-    const perf = !!perfect(d), sc = score(d), meals = !!(d && d.foods && d.foods.length);
+    const perf = !!perfect(d, k), sc = score(d, k), meals = !!(d && d.foods && d.foods.length), TK = T(k);
     // penalty: from yesterday's failure, or an ignored penalty carried over (never grows past its size)
     let pen = 0, src = '';
     if (prev) {
@@ -242,7 +260,7 @@ function derive() {
     // XP: while FATIGUED, what you earn that day is halved (clear the penalty to get it back)
     let pos = 0, neg = 0;
     if (d) {
-      if (touched(d)) pos += checks(d).filter(Boolean).length * 10;
+      if (touched(d)) pos += checks(d, k).filter(Boolean).length * 10;
       if (perf) pos += 30;
       if (d.wo && d.wo.done) pos += 50;
       (d.nag || []).forEach(g => { if (g.r === 'done') pos += 15; else neg += 20; });
@@ -255,8 +273,8 @@ function derive() {
     else if (!isToday) { if (R.shields > 0 && R.streak > 0) { R.shields--; shielded = true; } else R.streak = 0; }
     R.maxStreak = Math.max(R.maxStreak, R.streak);
     // runs for titles
-    const c = { na: meals && t.na <= S.settings.sodiumMax, sg: meals && t.sg <= S.settings.sugarMax, water: !!(d && d.water >= S.settings.waterGoal),
-      pr: pGoal() > 0 && t.pr >= pGoal(), meal: !!(d && mealOk(d) === true) };
+    const c = { na: meals && t.na <= TK.sodiumMax, sg: meals && t.sg <= TK.sugarMax, water: !!(d && d.water >= TK.waterGoal),
+      pr: pGoal(k) > 0 && t.pr >= pGoal(k), meal: !!(d && mealOk(d, k) === true) };
     for (const x in c) { if (c[x]) { R.runs[x]++; R.best[x] = Math.max(R.best[x], R.runs[x]); } else if (!isToday) R.runs[x] = 0; }
     const pu = repsOf(d, 'push'), sq = repsOf(d, 'squat');
     R.push += pu; R.squat += sq;
@@ -434,15 +452,15 @@ function rangeMeter(label, val, lo, hi, unit) {
   return `<div class="meter"><div class="lab"><span>${label}</span><span class="${cls}">${val.toLocaleString()} / ${lo.toLocaleString()}–${hi.toLocaleString()} ${unit}${tag}</span></div><div class="bar" style="position:relative"><i style="width:${pct}%;background:${col}"></i><b style="position:absolute;left:${mk}%;top:-2px;bottom:-2px;width:2px;background:#fff;box-shadow:0 0 6px var(--acc)"></b></div></div>`;
 }
 function rToday() {
-  const d = day(), s = S.settings, t = tot(d), mo = mealOk(d);
+  const d = day(), s = Object.assign({}, S.settings, T(cur)), t = tot(d), mo = mealOk(d, cur), pg = pGoal(cur);
   const auto = [
     ['Sodium under ' + s.sodiumMax + ' mg', t.na <= s.sodiumMax],
     ['Added sugar under ' + s.sugarMax + ' g', t.sg <= s.sugarMax],
-    ['Protein ' + pGoal() + ' g', t.pr >= pGoal()],
+    ['Protein ' + pg + ' g', t.pr >= pg],
     ['Water ' + (s.waterGoal / 1000) + ' L', d.water >= s.waterGoal],
     ['No heavy meal ' + s.mealGap + 'h before bed', mo]
   ];
-  const sc = score(d), G = derive(), isT = cur === key(new Date());
+  const sc = score(d, cur), G = derive(), isT = cur === key(new Date());
   const W = G.week, left = 7 - ((new Date().getDay() + 6) % 7), beat = W.val >= W.boss.goal;
   return `
   ${isT ? penaltyHTML(G) : ''}
@@ -450,7 +468,7 @@ function rToday() {
     <p class="sysmsg">${cur === key(new Date()) ? 'The <b>daily quest</b> has arrived.' : 'Quest log for this day.'}</p>
     ${meter('Sodium', t.na, s.sodiumMax, 'mg', 'max')}
     ${rangeMeter('Potassium', t.k, s.potassiumMin, s.potassiumMax, 'mg')}
-    ${meter('Protein', t.pr, pGoal(), 'g')}
+    ${meter('Protein', t.pr, pg, 'g')}
     ${meter('Added sugar', t.sg, s.sugarMax, 'g', 'max')}
     ${meter('Water', d.water, s.waterGoal, 'ml')}
     <div class="row" style="margin-top:6px">
@@ -460,8 +478,8 @@ function rToday() {
     </div>
   </div>
   <div class="card"><h2>Goals ${sc === null ? '' : `· ${Math.round(sc * 100)}%`}</h2>
-    ${perfect(d) ? '<p class="sysmsg ok">QUEST COMPLETE</p>' : ''}
-    ${S.habits.map(h => `<label class="habit"><input type="checkbox" ${d.h[h.id] ? 'checked' : ''} data-change="tog('${h.id}')"><span>${esc(h.name)}</span></label>`).join('')}
+    ${perfect(d, cur) ? '<p class="sysmsg ok">QUEST COMPLETE</p>' : ''}
+    ${s.habits.map(h => `<label class="habit"><input type="checkbox" ${d.h[h.id] ? 'checked' : ''} data-change="tog('${h.id}')"><span>${esc(h.name)}</span></label>`).join('')}
     ${auto.map(([n, v]) => `<div class="habit"><span class="dot ${v === true ? 'ok' : v === false ? 'no' : ''}">${v === true ? '✓' : v === false ? '✗' : ''}</span><span>${n}</span><span class="auto">auto</span></div>`).join('')}
   </div>
   <div class="card"><h2>Last Heavy Meal</h2>
@@ -479,7 +497,7 @@ function rToday() {
     ${meter('Progress', Math.min(W.val, W.boss.goal), W.boss.goal, W.boss.unit)}
     <p class="muted" style="margin:4px 0 0">${beat ? 'Reward claimed: +' + BOSS_XP + ' XP and the "' + esc(W.boss.name) + ' Slayer" title.' : 'Reward: +' + BOSS_XP + ' XP and the "' + esc(W.boss.name) + ' Slayer" title · ' + left + ' day' + (left === 1 ? '' : 's') + ' left (ends Sunday)'}</p>
   </div>` : ''}
-  ${perfect(d) ? '' : `<p class="muted" style="text-align:center">WARNING: an unfinished daily quest ${G.shields ? 'uses a streak shield (' + G.shields + ' left) and' : 'breaks your streak and'} brings a penalty quest tomorrow.</p>`}`;
+  ${perfect(d, cur) ? '' : `<p class="muted" style="text-align:center">WARNING: an unfinished daily quest ${G.shields ? 'uses a streak shield (' + G.shields + ' left) and' : 'breaks your streak and'} brings a penalty quest tomorrow.</p>`}`;
 }
 function minus(t, h) { let m = mins(t) - h * 60; if (m < 0) m += 1440; return pad(Math.floor(m / 60)) + ':' + pad(m % 60); }
 function water(n) { const d = day(); d.water = Math.max(0, d.water + n * S.settings.glass); save('d'); render(); }
@@ -603,8 +621,8 @@ function delFood(i) { day().foods.splice(i, 1); save('d'); render(); }
 /* ---------- progress ---------- */
 function streak() {
   let k = key(new Date()), n = 0;
-  if (!perfect(peek(k))) k = addDays(k, -1);
-  while (perfect(peek(k))) { n++; k = addDays(k, -1); }
+  if (!perfect(peek(k), k)) k = addDays(k, -1);
+  while (perfect(peek(k), k)) { n++; k = addDays(k, -1); }
   return n;
 }
 function setTitle(v) { S.settings.title = v; save('s'); render(); }
@@ -629,14 +647,14 @@ function rProgress() {
   const k30 = [...Array(30)].map((_, i) => addDays(today, i - 29));
   const k14 = k30.slice(-14);
   const heat = k30.map(k => {
-    const sc = score(peek(k));
+    const sc = score(peek(k), k);
     const bg = sc === null ? 'var(--in)' : `rgba(79,209,255,${.12 + sc * .88})`, info = derive().days[k];
     const sh = info && info.shielded;
     return `<div class="${sc ? 'f' : ''}" title="${k}${sc === null ? '' : ' · ' + Math.round(sc * 100) + '%'}${sh ? ' · saved by a shield' : ''}" style="background:${bg};${k === today ? 'outline:2px solid var(--blue)' : sh ? 'outline:2px solid var(--warn)' : ''}">${parse(k).getDate()}</div>`;
   }).join('');
   const wk = k30.slice(-7).filter(k => peek(k) && peek(k).wo && peek(k).wo.done).length;
   const totalWo = Object.values(S.days).filter(d => d.wo && d.wo.done).length;
-  const perf30 = k30.filter(k => perfect(peek(k))).length;
+  const perf30 = k30.filter(k => perfect(peek(k), k)).length;
   const hist = id => {
     const pick = w => {
       if (!w) return null;
@@ -695,7 +713,7 @@ function rSettings() {
   const num = (id, label, v, note) => `<tr><td>${label}${note ? `<div class="muted">${note}</div>` : ''}</td><td><input type="number" value="${v}" data-change="setS('${id}',+this.value)"></td></tr>`;
   return `
   <div class="card"><h2>Player</h2><div class="row"><span class="muted">Name</span><input type="text" value="${esc(s.name || 'Player')}" data-change="setS('name',this.value.trim()||'Player')" style="flex:1"></div></div>
-  <div class="card"><h2>Targets</h2><table>
+  <div class="card"><h2>Targets</h2><p class="muted" style="margin-top:0">Changes count from today. Past days keep the targets they had, so old scores and your streak don't change.</p><table>
     ${num('sodiumMax', 'Sodium limit (mg)', s.sodiumMax, 'WHO: under 2000 mg (= 5 g salt)')}
     ${num('potassiumMin', 'Potassium minimum (mg)', s.potassiumMin, 'WHO: at least 3510 mg')}
     ${num('potassiumMax', 'Potassium maximum (mg)', s.potassiumMax)}
@@ -708,7 +726,7 @@ function rSettings() {
     <tr><td>Bedtime</td><td><input type="time" value="${s.bedtime}" data-change="setS('bedtime',this.value)"></td></tr>
     <tr><td>Workout days</td><td>${DAYS.map((n, i) => `<label style="margin-right:6px;white-space:nowrap"><input type="checkbox" ${s.wdays.includes(i) ? 'checked' : ''} data-change="wday(${i})"> ${n}</label>`).join('')}</td></tr>
   </table></div>
-  <div class="card"><h2>Habits</h2>
+  <div class="card"><h2>Habits</h2><p class="muted" style="margin-top:0">Adding or removing a habit counts from today. Past days are scored with the habits they had.</p>
     ${S.habits.map((h, i) => `<div class="habit"><span>${esc(h.name)}</span><button class="x" style="margin-left:auto" data-click="delHabit(${i})">✕</button></div>`).join('')}
     <div class="row" style="margin-top:8px"><input type="text" id="hn" placeholder="New habit" style="flex:1"><button class="pri" data-click="addHabit()">Add</button></div>
   </div>
@@ -775,7 +793,7 @@ function rSettings() {
     <button data-click="wipe()" style="margin-left:auto;color:var(--bad)">Reset everything</button></div>
   </div>`;
 }
-function setS(k, v) { if (v === '' || (typeof v === 'number' && !(v >= 0))) return; S.settings[k] = v; save('s'); render(); }
+function setS(k, v) { if (v === '' || (typeof v === 'number' && !(v >= 0))) return; S.settings[k] = v; if (TKEYS.includes(k)) recordT(); save('s'); render(); }
 function setB(k) { S.settings[k] = !S.settings[k]; save('s'); render(); }
 function nday(i) { const w = S.settings.nagDays; const j = w.indexOf(i); j < 0 ? w.push(i) : w.splice(j, 1); w.sort(); save('s'); render(); }
 function nex(id) { const w = S.settings.nagEx; const j = w.indexOf(id); j < 0 ? w.push(id) : w.splice(j, 1); save('s'); render(); }
@@ -791,8 +809,8 @@ function addLock() {
 }
 function delLock(i) { S.settings.lockSites.splice(i, 1); save('s'); render(); }
 function wday(i) { const w = S.settings.wdays; const j = w.indexOf(i); j < 0 ? w.push(i) : w.splice(j, 1); w.sort(); save('s'); render(); }
-function addHabit() { const n = $('#hn').value.trim(); if (!n) return; S.habits.push({ id: 'h' + Date.now(), name: n }); save('s'); render(); }
-function delHabit(i) { if (confirmText('Remove "' + S.habits[i].name + '"?')) { S.habits.splice(i, 1); save('s'); render(); } }
+function addHabit() { const n = $('#hn').value.trim(); if (!n) return; S.habits.push({ id: 'h' + Date.now(), name: n }); recordT(); save('s'); render(); }
+function delHabit(i) { if (confirmText('Remove "' + S.habits[i].name + '"?')) { S.habits.splice(i, 1); recordT(); save('s'); render(); } }
 function delPreset(i) { S.presets.splice(i, 1); save('s'); render(); }
 function exp() {
   const b = new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' });
@@ -1078,6 +1096,10 @@ function merge(a, b) {
   o.qdone = [a.qdone || '', b.qdone || ''].sort().pop();
   o.seenBoss = [a.seenBoss || '', b.seenBoss || ''].sort().pop();
   o.seenT = [...new Set([...(a.seenT || []), ...(b.seenT || [])])];
+  // keep dated targets from both sides (same start date: the newer settings win)
+  const newer = (b.su || 0) > (a.su || 0) ? b : a, older = newer === a ? b : a, th = {};
+  (older.tHist || []).forEach(e => { th[e.from] = e; }); (newer.tHist || []).forEach(e => { th[e.from] = e; });
+  o.tHist = Object.values(th).sort((x, y) => (x.from < y.from ? -1 : 1));
   return o;
 }
 function fill(o) {

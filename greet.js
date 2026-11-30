@@ -14,7 +14,7 @@ function drawGreet() {
   if (t.na > s.sodiumMax) warn.push('Sodium already over today (' + t.na + ' mg)');
   if (t.sg > s.sugarMax) warn.push('Added sugar already over today (' + t.sg + ' g)');
   let yline = '';
-  if (y && touched(y)) yline = perfect(y) ? '<span class="ok">Yesterday: quest complete.</span>' : '<span class="warn">Yesterday: quest not complete' + (st === 0 ? ', streak reset.' : '.') + '</span>';
+  if (y && touched(y)) yline = perfect(y, yest) ? '<span class="ok">Yesterday: quest complete.</span>' : '<span class="warn">Yesterday: quest not complete' + (st === 0 ? ', streak reset.' : '.') + '</span>';
   const fmt = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   let nag = '';
   if (alarm.cfg && alarm.cfg.nagOn === false) nag = 'Surprise quests are off.';
