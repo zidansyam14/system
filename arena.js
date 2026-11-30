@@ -25,13 +25,14 @@ function rArena() {
     </div>
     <p class="muted" style="margin-bottom:0">Today: ${today.length} match${today.length === 1 ? '' : 'es'}, ${wins} win${wins === 1 ? '' : 's'} (wins give +10 XP, up to 3 a day) · Best: ${best} reps</p>
   </div>
+  ${rBoard()}
   <div class="card"><h2>Rules</h2>
     <ul class="tips">
       <li>Both start with ${ARENA.HP} HP. Each of your reps deals ${ARENA.DMG} damage, more with a combo (reps less than 2.2 s apart): ×3 combo = 6, ×6 combo = 7.</li>
       <li>Shadow keeps a steady pace and deals ${ARENA.DMG} per rep. Hit 0 HP and you lose. After ${ARENA.TIME} s, more HP left wins.</li>
       <li>Camera: put the device to your side, whole body in frame, good light. Video stays on your device.</li>
       <li>Run <b>Camera check</b> first. If it misses or double-counts reps, tell me the angle numbers it shows and I'll tune it.</li>
-      <li>Online 1v1 duels and the leaderboard come next, using this same counter.</li>
+      <li>Online 1v1 duels come next, using this same counter.</li>
     </ul>
   </div>`;
 }
@@ -154,4 +155,73 @@ function arenaEnd(why) {
   q.onclick = () => { el.classList.remove('on'); el.innerHTML = ''; ARENA.m = null; render(); };
   const man = document.getElementById('arManual'); man.textContent = 'Rematch'; man.style.display = '';
   man.onclick = () => arenaStart('shadow');
+}
+
+/* ---------- Leaderboard ----------
+   Opt-in. One public row per player: board/<uid> = nickname + a few stats. Signed-in users can read it;
+   only you can write your row (Firestore rules). Stats come from your own save, so it is honour-based. */
+const LB = { sort: 'lv', rows: null, at: 0, loading: false, msg: '', lastSent: '' };
+const LB_SORTS = { lv: 'Level', streak: 'Streak', wins: 'Arena wins', push: 'Push-ups' };
+function lbRow() {
+  const R = derive(), t = (typeof TITLES !== 'undefined' ? TITLES : []).find(x => x.id === S.settings.title);
+  return { name: String(S.settings.lbName || '').slice(0, 16), lv: R.lvl.lv | 0, xp: Math.floor(R.xp), streak: R.streak | 0,
+    best: R.maxStreak | 0, wins: (R.arenaWins || 0) | 0, push: Math.floor(R.push || 0),
+    title: t ? t.name : '', job: (JOBS[S.settings.job] || {}).name || '' };
+}
+async function lbPublish(force) {
+  if (!FB.user || OVERLAY || !S.settings.lbOn || !S.settings.lbName) return;
+  const row = lbRow(), sig = JSON.stringify(row);
+  if (!force && sig === LB.lastSent) return;
+  try {
+    await FB.F.setDoc(FB.F.doc(FB.db, 'board', FB.user.uid), Object.assign(row, { updatedAt: FB.F.serverTimestamp() }));
+    LB.lastSent = sig; LB.msg = '';
+  } catch (e) { LB.msg = 'Could not update your row: ' + lbErr(e); render(); }
+}
+function lbErr(e) {
+  return String((e && e.code) || '').includes('permission-denied')
+    ? 'the database refused it. Make sure the new leaderboard rules are published in Firebase (Firestore → Rules)'
+    : fbErr(e);
+}
+async function lbJoin() {
+  const v = (document.getElementById('lbName') || {}).value || '';
+  const name = v.trim().replace(/\s+/g, ' ');
+  if (name.length < 2 || name.length > 16) { LB.msg = 'Nickname must be 2 to 16 characters.'; render(); return; }
+  S.settings.lbName = name; S.settings.lbOn = true; save('s');
+  LB.msg = 'Joining…'; render();
+  await lbPublish(true); if (!LB.msg.startsWith('Could')) LB.msg = 'You are on the board.';
+  lbLoad(true);
+}
+async function lbLeave() {
+  if (!confirmText('Remove yourself from the leaderboard? You can join again any time.')) return;
+  S.settings.lbOn = false; save('s');
+  try { await FB.F.deleteDoc(FB.F.doc(FB.db, 'board', FB.user.uid)); LB.msg = 'Removed from the board.'; } catch (e) { LB.msg = 'Could not remove: ' + lbErr(e); }
+  LB.lastSent = ''; lbLoad(true);
+}
+function lbSort(s) { LB.sort = s; lbLoad(true); }
+async function lbLoad(force) {
+  if (!FB.user || LB.loading) return;
+  if (!force && LB.rows && Date.now() - LB.at < 60000) return;
+  LB.loading = true; render();
+  try {
+    const F = FB.F, q = F.query(F.collection(FB.db, 'board'), F.orderBy(LB.sort, 'desc'), F.limit(50));
+    const snap = await F.getDocs(q);
+    LB.rows = snap.docs.map(d => Object.assign({ id: d.id }, d.data())); LB.at = Date.now();
+  } catch (e) { LB.rows = null; LB.msg = 'Could not load the board: ' + lbErr(e); }
+  LB.loading = false; render();
+}
+function rBoard() {
+  if (!FB.user) return `<div class="card"><h2>Leaderboard</h2><p class="muted" style="margin:0">Sign in with Google (System tab) to see and join the leaderboard.</p></div>`;
+  setTimeout(() => lbLoad(false), 0);
+  const me = FB.user.uid, on = S.settings.lbOn && S.settings.lbName;
+  const val = r => LB.sort === 'lv' ? `Lv ${r.lv}` : LB.sort === 'streak' ? `${r.streak} days` : LB.sort === 'wins' ? `${r.wins} wins` : `${r.push} reps`;
+  const rows = (LB.rows || []).map((r, i) => `<tr${r.id === me ? ' class="lb-me"' : ''}><td>${i + 1}</td><td><b>${esc(r.name || '?')}</b>${r.title ? `<div class="muted" style="font-size:12px">${esc(r.title)}${r.job ? ' · ' + esc(r.job) : ''}</div>` : r.job ? `<div class="muted" style="font-size:12px">${esc(r.job)}</div>` : ''}</td><td style="text-align:right">${val(r)}</td></tr>`).join('');
+  return `<div class="card"><h2>Leaderboard</h2>
+    ${on
+      ? `<p class="muted" style="margin-top:0">You appear as <b>${esc(S.settings.lbName)}</b>. Your row updates whenever you sync. <button data-click="lbLeave()" style="padding:2px 8px">Leave</button></p>`
+      : `<p class="muted" style="margin-top:0">Pick a nickname to join. Only the nickname, level, streak, arena wins, push-up total, title and job are shown. Never your email.</p>
+         <div class="row"><input id="lbName" maxlength="16" placeholder="Nickname" value="${esc(S.settings.lbName || '')}" style="max-width:200px"><button class="pri" data-click="lbJoin()">Join</button></div>`}
+    <div class="row" style="margin:10px 0">${Object.entries(LB_SORTS).map(([k, n]) => `<button class="${LB.sort === k ? 'pri' : ''}" data-click="lbSort('${k}')">${n}</button>`).join('')}<button data-click="lbLoad(true)" style="margin-left:auto">↻</button></div>
+    ${LB.loading && !LB.rows ? '<p class="muted">Loading…</p>' : LB.rows && LB.rows.length ? `<table class="lb">${rows}</table>` : LB.rows ? '<p class="muted">Nobody on the board yet. Be the first.</p>' : ''}
+    ${LB.msg ? `<p class="muted" style="margin-bottom:0">${esc(LB.msg)}</p>` : ''}
+  </div>`;
 }

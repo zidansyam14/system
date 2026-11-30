@@ -1049,7 +1049,8 @@ async function fbPush() {
       tx.set(ref, { json, updatedAt: F.serverTimestamp(), v: 1 });
     });
     try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
-    FB.msg = 'Synced.'; FB.last = Date.now(); render();          // show anything merged in from the cloud
+    FB.msg = 'Synced.'; FB.last = Date.now(); render();
+    if (typeof lbPublish === 'function') lbPublish();            // keep your leaderboard row current          // show anything merged in from the cloud
   } catch (e) { FB.msg = 'Sync failed: ' + fbErr(e); render(); }
   setSync(syncMsg);
 }

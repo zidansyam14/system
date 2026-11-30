@@ -141,3 +141,7 @@ html.overlay .card{background:rgba(6,20,40,.74);backdrop-filter:blur(2px)}
 .ar-sum{font:600 16px "Rajdhani",system-ui,sans-serif;color:#dcefff;margin-top:8px;padding:0 12px}
 .ar-status{text-align:center;color:var(--mut);min-height:20px;margin:10px 0}
 @media(max-width:560px){.ar-time{font-size:26px}.ar-count{font-size:44px}.ar-center{font-size:44px}.ar-result{font-size:34px}}
+table.lb{width:100%;border-collapse:collapse}
+table.lb td{padding:7px 6px;border-bottom:1px solid rgba(80,180,255,.15);vertical-align:top}
+table.lb td:first-child{width:28px;color:var(--acc);font:700 14px var(--hd)}
+table.lb tr.lb-me td{background:rgba(80,180,255,.12)}
