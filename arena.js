@@ -185,6 +185,7 @@ async function lbJoin() {
   const v = (document.getElementById('lbName') || {}).value || '';
   const name = v.trim().replace(/\s+/g, ' ');
   if (name.length < 2 || name.length > 16) { LB.msg = 'Nickname must be 2 to 16 characters.'; render(); return; }
+  if (lbReserved(name) && !(await lbIsOwner())) { LB.msg = '"Player" is reserved. Pick another name.'; render(); return; }
   S.settings.lbName = name; S.settings.lbOn = true; save('s');
   LB.msg = 'Joining…'; render();
   await lbPublish(true); if (!LB.msg.startsWith('Could')) LB.msg = 'You are on the board.';
@@ -227,9 +228,28 @@ function rRanking() {
 
 /* first Google sign-in: ask for the Player's name (used for the greeting and the Ranking board) */
 let lbAsked = false;
-function lbAsk(force) {
-  if (!force && (lbAsked || !FB.user || OVERLAY || S.settings.lbName || S.settings.lbAskDone)) return;
+// the owner's account gets the reserved name "Player" (fingerprint of the email, not the email itself)
+const OWNER_H = 'ee401128f1c7efbb3e614f2fcfd206314f40c1e30f20e178b38df56a25bdc2f6';
+async function lbIsOwner() {
+  try {
+    const e = String((FB.user && FB.user.email) || '').trim().toLowerCase(); if (!e) return false;
+    const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(e));
+    return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('') === OWNER_H;
+  } catch (e) { return false; }
+}
+const lbReserved = n => n.trim().toLowerCase() === 'player';
+async function lbAsk(force) {
+  if (!force && (lbAsked || !FB.user || OVERLAY)) return;
   lbAsked = true;
+  if (!force && await lbIsOwner()) {                       // owner: no prompt, always "Player"
+    if (!S.settings.ownerSet) {                              // once; after that "Change name" is respected
+      S.settings.lbName = 'Player'; S.settings.lbOn = true; S.settings.lbAskDone = true; S.settings.ownerSet = true;
+      if (!S.settings.name) S.settings.name = 'Player';
+      save('s'); await lbPublish(true); LB.rows = null; render();
+    }
+    return;
+  }
+  if (!force && (S.settings.lbName || S.settings.lbAskDone)) return;
   const guess = S.settings.name && S.settings.name !== 'Player' ? S.settings.name : '';
   let el = document.getElementById('nameAsk');
   if (!el) { el = document.createElement('div'); el.id = 'nameAsk'; document.body.appendChild(el); }
@@ -248,6 +268,7 @@ function lbAsk(force) {
   const ok = async () => {
     const name = inp.value.trim().replace(/\s+/g, ' ');
     if (name.length < 2 || name.length > 16) { document.getElementById('naMsg').textContent = 'Name must be 2 to 16 characters.'; return; }
+    if (lbReserved(name) && !(await lbIsOwner())) { document.getElementById('naMsg').textContent = '"Player" is reserved. Pick another name.'; return; }
     S.settings.name = name; S.settings.lbName = name; S.settings.lbOn = document.getElementById('naShow').checked; S.settings.lbAskDone = true;
     save('s'); close();
     if (S.settings.lbOn) { await lbPublish(true); LB.rows = null; }
