@@ -2,7 +2,7 @@
 // Online: always fetch the newest files from GitHub (and refresh the cache).
 // Offline or very slow: serve the last saved copy.
 const CACHE = 'system-cache';
-const CORE = ['./', 'index.html', 'app.js', 'style.css', 'nag.html', 'nag.js', 'greet.html', 'greet.js', 'locked.html', 'locked.js', 'cam.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'vo.js'];
+const CORE = ['./', 'index.html', 'app.js', 'style.css', 'nag.html', 'nag.js', 'greet.html', 'greet.js', 'locked.html', 'locked.js', 'cam.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'vo.js', 'arena.js'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));

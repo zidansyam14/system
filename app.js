@@ -233,6 +233,7 @@ function repsOf(d, ex) {                     // push-ups / squats done on a day,
     (d.wo.cleared || []).filter(c => c.id === lad).forEach(add);
   }
   if (d.pen && d.pen.done) (PEN[d.pen.tier] || []).forEach(p => { if (p.ex === ex) n += p.n; });
+  (d.arena || []).forEach(a => { if (a.ex === ex) n += +a.reps || 0; });
   return n;
 }
 function derive() {
@@ -264,6 +265,7 @@ function derive() {
       if (perf) pos += 30;
       if (d.wo && d.wo.done) pos += 50;
       (d.nag || []).forEach(g => { if (g.r === 'done') pos += 15; else neg += 20; });
+      pos += Math.min(3, (d.arena || []).filter(a => a.win).length) * 10;   // arena wins: +10 XP, max 3 a day
     }
     const dx = (fatigued ? Math.floor(pos / 2) : pos) - neg;
     R.xp += dx;
@@ -279,6 +281,7 @@ function derive() {
     const pu = repsOf(d, 'push'), sq = repsOf(d, 'squat');
     R.push += pu; R.squat += sq;
     (d && d.nag || []).forEach(g => { if (g.r === 'done') { R.nagDone++; if (g.ex === 'situp') R.situp += +g.reps || 0; } });
+    (d && d.arena || []).forEach(a => { if (a.ex === 'situp') R.situp += +a.reps || 0; if (a.win) R.arenaWins = (R.arenaWins || 0) + 1; });
     const wk = weekKey(k), W = R.weeks[wk] || (R.weeks[wk] = { push: 0, squat: 0, na: 0, water: 0, train: 0, sg: 0, pr: 0, meal: 0 });
     W.push += pu; W.squat += sq; if (c.na) W.na++; if (c.water) W.water++; if (d && d.wo && d.wo.done) W.train++; if (c.sg) W.sg++; if (c.pr) W.pr++; if (c.meal) W.meal++;
     R.days[k] = prev = { perf, sc, pen, src, penDone, fatigued, shielded, xp: dx };
@@ -422,7 +425,7 @@ function pushLock() {
 }
 
 /* ---------- nav ---------- */
-const TABS = [['today', 'Quest'], ['workout', 'Training'], ['food', 'Nutrition'], ['progress', 'Status'], ['settings', 'System']];
+const TABS = [['today', 'Quest'], ['workout', 'Training'], ['arena', 'Arena'], ['food', 'Nutrition'], ['progress', 'Status'], ['settings', 'System']];
 function shift(n) { cur = addDays(cur, n); render(); }
 function goToday() { cur = key(new Date()); render(); }
 function go(t) { tab = t; render(); window.scrollTo(0, 0); }
@@ -431,7 +434,7 @@ function render() {
   const d = parse(cur), isT = cur === key(new Date());
   $('#dlab').textContent = (isT ? 'Today, ' : DAYS[d.getDay()] + ', ') + d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
   $('#nav').innerHTML = TABS.map(([id, n]) => `<button class="${tab === id ? 'on' : ''}" data-click="go('${id}')">${n}</button>`).join('');
-  $('#app').innerHTML = ({ today: rToday, workout: rWorkout, food: rFood, progress: rProgress, settings: rSettings })[tab]();
+  $('#app').innerHTML = ({ today: rToday, workout: rWorkout, arena: typeof rArena === 'function' ? rArena : () => '', food: rFood, progress: rProgress, settings: rSettings })[tab]();
   events();
 }
 

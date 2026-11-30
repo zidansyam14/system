@@ -117,3 +117,27 @@ select.sel{font:inherit;color:#fff;background:var(--in);border:1px solid rgba(79
 html.overlay,html.overlay body{background:transparent !important;color-scheme:normal}
 html.overlay body:before{display:none}
 html.overlay .card{background:rgba(6,20,40,.74);backdrop-filter:blur(2px)}
+/* arena */
+#arenaLayer{display:none;position:fixed;inset:0;z-index:40;overflow:auto;padding:16px;background:#03060c radial-gradient(ellipse at 50% -20%,#0d3159 0%,#03060c 62%)}
+#arenaLayer.on{display:block}
+.ar-top{display:flex;gap:14px;align-items:center;max-width:900px;margin:0 auto 12px}
+.ar-side{flex:1}.ar-r{text-align:right}
+.ar-name{font:700 12px var(--hd);letter-spacing:2px;color:var(--acc)}
+.ar-bar{height:16px;border:1px solid var(--acc);background:var(--in);margin:6px 0 3px;box-shadow:var(--glow)}
+.ar-r .ar-bar{transform:scaleX(-1)}
+.ar-bar i{display:block;height:100%;width:100%;background:linear-gradient(90deg,#1b7cff,var(--acc));transition:width .25s}
+.ar-bar i.low{background:linear-gradient(90deg,#b3243a,var(--bad))}
+.ar-bar.hit{animation:arhit .3s}
+@keyframes arhit{0%{box-shadow:0 0 18px var(--bad)}100%{box-shadow:var(--glow)}}
+.ar-hp{font:700 14px var(--hd);color:#fff}
+.ar-mid{text-align:center;min-width:110px}
+.ar-time{font:900 34px var(--hd);color:#fff;text-shadow:0 0 12px var(--acc)}
+.ar-stage{position:relative;max-width:640px;margin:0 auto;aspect-ratio:4/3;border:1px solid var(--acc);box-shadow:var(--glow);background:#000}
+.ar-stage video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1);display:block}
+.ar-count{position:absolute;left:14px;bottom:8px;font:900 64px var(--hd);color:#fff;text-shadow:0 0 16px var(--acc)}
+.ar-combo{position:absolute;right:14px;bottom:18px;font:700 20px var(--hd);color:var(--warn);text-shadow:0 0 10px var(--warn)}
+.ar-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;font:900 64px var(--hd);color:#fff;text-shadow:0 0 20px var(--acc);pointer-events:none;text-align:center}
+.ar-result{font:900 52px var(--hd);letter-spacing:6px}
+.ar-sum{font:600 16px "Rajdhani",system-ui,sans-serif;color:#dcefff;margin-top:8px;padding:0 12px}
+.ar-status{text-align:center;color:var(--mut);min-height:20px;margin:10px 0}
+@media(max-width:560px){.ar-time{font-size:26px}.ar-count{font-size:44px}.ar-center{font-size:44px}.ar-result{font-size:34px}}
