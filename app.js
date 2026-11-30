@@ -994,7 +994,9 @@ function fbErr(e) {
   if (c.includes('popup-blocked')) return 'the sign-in pop-up was blocked. Allow pop-ups for this site and try again';
   if (c.includes('popup-closed') || c.includes('cancelled-popup')) return 'sign-in window was closed';
   if (c.includes('permission-denied')) return 'the database refused access: check the Firestore rules';
-  if (c.includes('unavailable') || c.includes('network')) return 'offline, will sync when you are back online';
+  const m = (e && e.message) || '';
+  if (c.includes('not-found') || /does not exist|NOT_FOUND/i.test(m)) return 'the cloud database is not created yet: Firebase console → Build → Firestore Database → Create database (ID (default), Standard/Native)';
+  if (c.includes('unavailable') || c.includes('network')) return navigator.onLine ? 'cannot reach the cloud database (if this keeps happening, check that Firestore Database is created in the Firebase console)' : 'offline, will sync when you are back online';
   return (e && e.message) || String(e);
 }
 async function fbSignIn() {
@@ -1047,8 +1049,8 @@ async function fbPush() {
       tx.set(ref, { json, updatedAt: F.serverTimestamp(), v: 1 });
     });
     try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
-    FB.msg = 'Synced.'; FB.last = Date.now();
-  } catch (e) { FB.msg = 'Sync failed: ' + fbErr(e); }
+    FB.msg = 'Synced.'; FB.last = Date.now(); render();          // show anything merged in from the cloud
+  } catch (e) { FB.msg = 'Sync failed: ' + fbErr(e); render(); }
   setSync(syncMsg);
 }
 let fbT = null;
