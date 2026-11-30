@@ -425,7 +425,7 @@ function pushLock() {
 }
 
 /* ---------- nav ---------- */
-const TABS = [['today', 'Quest'], ['workout', 'Training'], ['arena', 'Arena'], ['food', 'Nutrition'], ['progress', 'Status'], ['settings', 'System']];
+const TABS = [['today', 'Quest'], ['workout', 'Training'], ['arena', 'Arena'], ['board', 'Ranking'], ['food', 'Nutrition'], ['progress', 'Status'], ['settings', 'System']];
 function shift(n) { cur = addDays(cur, n); render(); }
 function goToday() { cur = key(new Date()); render(); }
 function go(t) { tab = t; render(); window.scrollTo(0, 0); }
@@ -434,7 +434,7 @@ function render() {
   const d = parse(cur), isT = cur === key(new Date());
   $('#dlab').textContent = (isT ? 'Today, ' : DAYS[d.getDay()] + ', ') + d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
   $('#nav').innerHTML = TABS.map(([id, n]) => `<button class="${tab === id ? 'on' : ''}" data-click="go('${id}')">${n}</button>`).join('');
-  $('#app').innerHTML = ({ today: rToday, workout: rWorkout, arena: typeof rArena === 'function' ? rArena : () => '', food: rFood, progress: rProgress, settings: rSettings })[tab]();
+  $('#app').innerHTML = ({ today: rToday, workout: rWorkout, arena: typeof rArena === 'function' ? rArena : () => '', board: typeof rRanking === 'function' ? rRanking : () => '', food: rFood, progress: rProgress, settings: rSettings })[tab]();
   events();
 }
 
@@ -1023,8 +1023,8 @@ function fbWatch() {
   FB.unsub = FB.F.onSnapshot(fbRef(), snap => {
     if (snap.metadata.hasPendingWrites) return;                 // our own write echoing back
     const j = snap.exists() ? snap.data().json : null;
-    if (!j) { fbPush(); return; }                               // first sign-in: upload this save
-    if (j === FB.lastJson) { FB.msg = 'Synced.'; FB.last = Date.now(); setSync(syncMsg); return; }
+    if (!j) { fbPush(); if (typeof lbAsk === 'function') lbAsk(); return; }   // first sign-in: upload this save
+    if (j === FB.lastJson) { FB.msg = 'Synced.'; FB.last = Date.now(); setSync(syncMsg); if (typeof lbAsk === 'function') lbAsk(); return; }
     let remote; try { remote = fill(JSON.parse(j)); } catch (e) { return; }
     const before = JSON.stringify(S);
     S = fill(merge(S, remote)); DV++;
@@ -1035,6 +1035,7 @@ function fbWatch() {
     if (out !== before) render();
     if (out !== JSON.stringify(remote)) queueFb();              // we had something the cloud didn't
     setSync(syncMsg);
+    if (typeof lbAsk === 'function') lbAsk();
   }, e => { FB.msg = 'Sync failed: ' + fbErr(e); setSync(syncMsg); render(); });
 }
 async function fbPush() {

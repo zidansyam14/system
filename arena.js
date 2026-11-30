@@ -25,7 +25,6 @@ function rArena() {
     </div>
     <p class="muted" style="margin-bottom:0">Today: ${today.length} match${today.length === 1 ? '' : 'es'}, ${wins} win${wins === 1 ? '' : 's'} (wins give +10 XP, up to 3 a day) · Best: ${best} reps</p>
   </div>
-  ${rBoard()}
   <div class="card"><h2>Rules</h2>
     <ul class="tips">
       <li>Both start with ${ARENA.HP} HP. Each of your reps deals ${ARENA.DMG} damage, more with a combo (reps less than 2.2 s apart): ×3 combo = 6, ×6 combo = 7.</li>
@@ -209,19 +208,53 @@ async function lbLoad(force) {
   } catch (e) { LB.rows = null; LB.msg = 'Could not load the board: ' + lbErr(e); }
   LB.loading = false; render();
 }
-function rBoard() {
-  if (!FB.user) return `<div class="card"><h2>Leaderboard</h2><p class="muted" style="margin:0">Sign in with Google (System tab) to see and join the leaderboard.</p></div>`;
+function rRanking() {
+  if (!FB.user) return `<div class="card"><h2>Leaderboard</h2><p class="muted" style="margin:0">Sign in with Google in the System tab to see the rankings.</p></div>`;
   setTimeout(() => lbLoad(false), 0);
   const me = FB.user.uid, on = S.settings.lbOn && S.settings.lbName;
   const val = r => LB.sort === 'lv' ? `Lv ${r.lv}` : LB.sort === 'streak' ? `${r.streak} days` : LB.sort === 'wins' ? `${r.wins} wins` : `${r.push} reps`;
   const rows = (LB.rows || []).map((r, i) => `<tr${r.id === me ? ' class="lb-me"' : ''}><td>${i + 1}</td><td><b>${esc(r.name || '?')}</b>${r.title ? `<div class="muted" style="font-size:12px">${esc(r.title)}${r.job ? ' · ' + esc(r.job) : ''}</div>` : r.job ? `<div class="muted" style="font-size:12px">${esc(r.job)}</div>` : ''}</td><td style="text-align:right">${val(r)}</td></tr>`).join('');
   return `<div class="card"><h2>Leaderboard</h2>
     ${on
-      ? `<p class="muted" style="margin-top:0">You appear as <b>${esc(S.settings.lbName)}</b>. Your row updates whenever you sync. <button data-click="lbLeave()" style="padding:2px 8px">Leave</button></p>`
+      ? `<p class="muted" style="margin-top:0">You appear as <b>${esc(S.settings.lbName)}</b>. Your row updates whenever you sync. <button data-click="lbAsk(1)" style="padding:2px 8px">Change name</button> <button data-click="lbLeave()" style="padding:2px 8px">Leave</button></p>`
       : `<p class="muted" style="margin-top:0">Pick a nickname to join. Only the nickname, level, streak, arena wins, push-up total, title and job are shown. Never your email.</p>
-         <div class="row"><input id="lbName" maxlength="16" placeholder="Nickname" value="${esc(S.settings.lbName || '')}" style="max-width:200px"><button class="pri" data-click="lbJoin()">Join</button></div>`}
+         <div class="row"><input type="text" id="lbName" maxlength="16" placeholder="Nickname" value="${esc(S.settings.lbName || '')}" style="max-width:200px"><button class="pri" data-click="lbJoin()">Join</button></div>`}
     <div class="row" style="margin:10px 0">${Object.entries(LB_SORTS).map(([k, n]) => `<button class="${LB.sort === k ? 'pri' : ''}" data-click="lbSort('${k}')">${n}</button>`).join('')}<button data-click="lbLoad(true)" style="margin-left:auto">↻</button></div>
     ${LB.loading && !LB.rows ? '<p class="muted">Loading…</p>' : LB.rows && LB.rows.length ? `<table class="lb">${rows}</table>` : LB.rows ? '<p class="muted">Nobody on the board yet. Be the first.</p>' : ''}
     ${LB.msg ? `<p class="muted" style="margin-bottom:0">${esc(LB.msg)}</p>` : ''}
   </div>`;
+}
+
+/* first Google sign-in: ask for the Player's name (used for the greeting and the Ranking board) */
+let lbAsked = false;
+function lbAsk(force) {
+  if (!force && (lbAsked || !FB.user || OVERLAY || S.settings.lbName || S.settings.lbAskDone)) return;
+  lbAsked = true;
+  const guess = S.settings.name && S.settings.name !== 'Player' ? S.settings.name : '';
+  let el = document.getElementById('nameAsk');
+  if (!el) { el = document.createElement('div'); el.id = 'nameAsk'; document.body.appendChild(el); }
+  el.innerHTML = `<div class="card na-box">
+    <h2>${force ? 'Change Name' : 'Player Registration'}</h2>
+    <p class="sysmsg">The System requires your name, Player.</p>
+    <input type="text" id="naName" maxlength="16" placeholder="Your name" value="${esc(String(guess || '').slice(0, 16))}">
+    <label class="na-chk"><input type="checkbox" id="naShow" ${force && !S.settings.lbOn ? '' : 'checked'}> Show me on the Ranking board</label>
+    <p class="muted" id="naMsg" style="min-height:18px;margin:6px 0">Others only see this name and your stats, never your email.</p>
+    <div class="row"><button class="pri" id="naOk">Confirm</button><button id="naSkip" style="margin-left:auto">Later</button></div>
+  </div>`;
+  el.classList.add('on'); sfx('alert');
+  const inp = document.getElementById('naName'); setTimeout(() => inp.focus(), 50);
+  const close = () => { el.classList.remove('on'); el.innerHTML = ''; };
+  document.getElementById('naSkip').onclick = () => { S.settings.lbAskDone = true; save('s'); close(); };
+  const ok = async () => {
+    const name = inp.value.trim().replace(/\s+/g, ' ');
+    if (name.length < 2 || name.length > 16) { document.getElementById('naMsg').textContent = 'Name must be 2 to 16 characters.'; return; }
+    S.settings.name = name; S.settings.lbName = name; S.settings.lbOn = document.getElementById('naShow').checked; S.settings.lbAskDone = true;
+    save('s'); close();
+    if (S.settings.lbOn) { await lbPublish(true); LB.rows = null; }
+    else if (FB.user) { try { await FB.F.deleteDoc(FB.F.doc(FB.db, 'board', FB.user.uid)); } catch (e) {} LB.lastSent = ''; LB.rows = null; }
+    if (!force) toast('REGISTERED', 'Welcome, Player ' + name + '.', 'levelup');
+    render();
+  };
+  document.getElementById('naOk').onclick = ok;
+  inp.onkeydown = e => { if (e.key === 'Enter') ok(); };
 }

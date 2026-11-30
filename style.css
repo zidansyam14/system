@@ -145,3 +145,8 @@ table.lb{width:100%;border-collapse:collapse}
 table.lb td{padding:7px 6px;border-bottom:1px solid rgba(80,180,255,.15);vertical-align:top}
 table.lb td:first-child{width:28px;color:var(--acc);font:700 14px var(--hd)}
 table.lb tr.lb-me td{background:rgba(80,180,255,.12)}
+#nameAsk{display:none;position:fixed;inset:0;z-index:60;background:rgba(2,5,10,.82);align-items:center;justify-content:center;padding:16px}
+#nameAsk.on{display:flex}
+.na-box{max-width:380px;width:100%;margin:0}
+.na-box input#naName{width:100%;box-sizing:border-box;font-size:18px;margin:6px 0 10px}
+.na-chk{display:flex;gap:8px;align-items:center;cursor:pointer}
