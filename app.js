@@ -756,6 +756,7 @@ function rSettings() {
     <div class="row" style="margin-top:10px"><button class="pri" data-click="aiSave()">Save</button>${AI.key ? '<button data-click="aiForget()" style="margin-left:auto">Remove key</button>' : ''}</div>
     <p class="muted" style="margin-bottom:0">${AI.key ? 'Ready' + (AI.model ? ' · model: ' + esc(AI.model) : '') : 'No key set.'}</p>
   </div>
+  ${OVERLAY ? '' : fbCard()}
   <div class="card"><h2>GitHub Sync</h2>
     <p class="muted" style="margin-top:0">Saves everything to <b>data.json</b> in a <b>private</b> repo, so every device shares one save. The token stays in this browser only and is never put in the save file.</p>
     <table>
@@ -943,6 +944,107 @@ function aiAdd() {
   aiClear(); save('d'); render(); toast('ITEMS LOGGED', 'Appraisal results added.');
 }
 
+/* ---------- Google sign-in + live sync (Firebase) ----------
+   Your save is one document, users/<your id>, that only you can read or write (Firestore rules). */
+const FB_CFG = {
+  apiKey: 'AIzaSyAPHE5E_lIoHH1pqF6lj3bzGILVbzSmJ2c',
+  authDomain: 'system-tracker-3b004.firebaseapp.com',
+  projectId: 'system-tracker-3b004',
+  storageBucket: 'system-tracker-3b004.firebasestorage.app',
+  messagingSenderId: '27594239686',
+  appId: '1:27594239686:web:917e13bad08d43336af1c7'
+};
+const FB_URL = 'https://www.gstatic.com/firebasejs/13.4.0/';
+const FBK = 'progress-tracker-google';            // remembers that this browser uses Google sign-in
+const FB = { ready: null, user: null, msg: '', last: 0, lastJson: '', unsub: null };
+function fbLoad() {
+  if (FB.ready) return FB.ready;
+  FB.ready = (async () => {
+    const [A, U, F] = await Promise.all([import(FB_URL + 'firebase-app.js'), import(FB_URL + 'firebase-auth.js'), import(FB_URL + 'firebase-firestore.js')]);
+    const app = A.initializeApp(FB_CFG);
+    FB.U = U; FB.F = F; FB.auth = U.getAuth(app); FB.db = F.getFirestore(app);
+    U.onAuthStateChanged(FB.auth, u => { FB.user = u; fbWatch(); render(); setSync(syncMsg); });
+  })().catch(e => { FB.ready = null; FB.msg = 'Could not load Google sign-in (' + ((e && e.message) || e) + '). Check your internet.'; render(); });
+  return FB.ready;
+}
+function fbErr(e) {
+  const c = (e && e.code) || '';
+  if (c.includes('unauthorized-domain')) return 'this website is not allowed yet: add zidansyam14.github.io under Authentication → Settings → Authorized domains';
+  if (c.includes('popup-blocked')) return 'the sign-in pop-up was blocked. Allow pop-ups for this site and try again';
+  if (c.includes('popup-closed') || c.includes('cancelled-popup')) return 'sign-in window was closed';
+  if (c.includes('permission-denied')) return 'the database refused access: check the Firestore rules';
+  if (c.includes('unavailable') || c.includes('network')) return 'offline, will sync when you are back online';
+  return (e && e.message) || String(e);
+}
+async function fbSignIn() {
+  FB.msg = 'Opening Google sign-in…'; render();
+  try {
+    await fbLoad();
+    await FB.U.signInWithPopup(FB.auth, new FB.U.GoogleAuthProvider());
+    try { localStorage.setItem(FBK, '1'); } catch (e) {}
+    FB.msg = '';
+  } catch (e) { FB.msg = 'Sign-in failed: ' + fbErr(e); }
+  render();
+}
+async function fbSignOut() {
+  if (!confirmText('Sign out of Google on this device? Your progress stays saved in this browser and in the cloud.')) return;
+  try { await fbLoad(); await FB.U.signOut(FB.auth); } catch (e) {}
+  try { localStorage.removeItem(FBK); } catch (e) {}
+  FB.msg = 'Signed out.'; render();
+}
+function fbRef() { return FB.F.doc(FB.db, 'users', FB.user.uid); }
+// live: when another device saves, merge it in here right away
+function fbWatch() {
+  if (FB.unsub) { FB.unsub(); FB.unsub = null; }
+  if (!FB.user || OVERLAY) return;
+  FB.unsub = FB.F.onSnapshot(fbRef(), snap => {
+    if (snap.metadata.hasPendingWrites) return;                 // our own write echoing back
+    const j = snap.exists() ? snap.data().json : null;
+    if (!j) { fbPush(); return; }                               // first sign-in: upload this save
+    if (j === FB.lastJson) { FB.msg = 'Synced.'; FB.last = Date.now(); setSync(syncMsg); return; }
+    let remote; try { remote = fill(JSON.parse(j)); } catch (e) { return; }
+    const before = JSON.stringify(S);
+    S = fill(merge(S, remote)); DV++;
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
+    pushCfg(); pushSnap();
+    const out = JSON.stringify(S);
+    FB.lastJson = j; FB.msg = 'Synced.'; FB.last = Date.now();
+    if (out !== before) render();
+    if (out !== JSON.stringify(remote)) queueFb();              // we had something the cloud didn't
+    setSync(syncMsg);
+  }, e => { FB.msg = 'Sync failed: ' + fbErr(e); setSync(syncMsg); render(); });
+}
+async function fbPush() {
+  if (!FB.user || OVERLAY) return;
+  try {
+    const F = FB.F, ref = fbRef();
+    await F.runTransaction(FB.db, async tx => {                  // read + merge + write in one step, so two devices can't overwrite each other
+      const snap = await tx.get(ref);
+      if (snap.exists() && snap.data().json) { S = fill(merge(S, fill(JSON.parse(snap.data().json)))); DV++; }
+      const json = JSON.stringify(S);
+      FB.lastJson = json;
+      tx.set(ref, { json, updatedAt: F.serverTimestamp(), v: 1 });
+    });
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
+    FB.msg = 'Synced.'; FB.last = Date.now();
+  } catch (e) { FB.msg = 'Sync failed: ' + fbErr(e); }
+  setSync(syncMsg);
+}
+let fbT = null;
+function queueFb() { if (!FB.user || OVERLAY) return; clearTimeout(fbT); fbT = setTimeout(fbPush, 3000); }
+function fbCard() {
+  const when = FB.last ? ' Last sync: ' + new Date(FB.last).toLocaleTimeString() : '';
+  return `<div class="card"><h2>Google Sign-in</h2>
+    ${FB.user
+      ? `<p class="sysmsg ok">Signed in as ${esc(FB.user.email || FB.user.displayName || 'Google user')}</p>
+         <p class="muted" style="margin-top:0">Your save syncs live between every device where you're signed in. Sign in once per browser.</p>
+         <div class="row"><button data-click="fbPush()">Sync now</button><button data-click="fbSignOut()" style="margin-left:auto">Sign out</button></div>`
+      : `<p class="muted" style="margin-top:0">Sign in once on each device and your progress syncs by itself. No token needed. If you also use GitHub Sync below, both stay up to date.</p>
+         <div class="row"><button class="pri" data-click="fbSignIn()">Sign in with Google</button></div>`}
+    <p class="muted" style="margin-bottom:0">${esc(FB.msg || '')}${FB.user ? esc(when) : ''}</p>
+  </div>`;
+}
+
 /* ---------- GitHub sync ---------- */
 const SK = 'progress-tracker-sync';
 let SY = {};
@@ -955,7 +1057,7 @@ function syncText() {
 }
 function setSync(m) {
   syncMsg = m; const el = $('#sy_st'); if (el) el.textContent = syncText();
-  const dot = $('#syncdot'); if (dot) { dot.className = /fail|error/i.test(m) ? 'bad' : syncing ? 'warn' : 'ok'; dot.title = syncText(); dot.style.display = SY.token ? '' : 'none'; }
+  const dot = $('#syncdot'); if (dot) { dot.className = /fail|error/i.test(m) ? 'bad' : syncing ? 'warn' : 'ok'; dot.title = syncText(); dot.style.display = SY.token || FB.user ? '' : 'none'; if (FB.user && !SY.token) { dot.className = /fail/i.test(FB.msg) ? 'bad' : 'ok'; dot.title = 'Google sync: ' + (FB.msg || 'on'); } }
 }
 const b64e = str => btoa(unescape(encodeURIComponent(str)));
 const b64d = str => decodeURIComponent(escape(atob(str.replace(/\s/g, ''))));
@@ -1013,7 +1115,7 @@ function finishSync(changed) {
   syncing = false; SY.last = Date.now(); saveSY(); setSync('Synced.');
   if (changed) render();
 }
-function queuePush() { if (!SY.token) return; clearTimeout(pushT); pushT = setTimeout(sync, 20000); }
+function queuePush() { queueFb(); if (!SY.token) return; clearTimeout(pushT); pushT = setTimeout(sync, 20000); }
 function syncSave() {
   SY.owner = $('#sy_o').value.trim(); SY.repo = $('#sy_r').value.trim();
   const t = $('#sy_t').value.trim(); if (t && !t.startsWith('•')) SY.token = t;
@@ -1056,7 +1158,8 @@ READY.then(() => { if (!OVERLAY) render(); });
 if (!OVERLAY) pushCfg();   // tell the extension the current alarm settings
 // offline copy of the site (also used by the extension's quest and greeting windows)
 try { if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js'); } catch (e) {}
-window.addEventListener('online', () => sync());
+window.addEventListener('online', () => { sync(); if (FB.user) fbPush(); });
+try { if (!OVERLAY && localStorage.getItem(FBK) === '1') fbLoad(); } catch (e) {}
 // another window (quest, greeting, lock page) saved: reload the data so this page never overwrites it
 window.addEventListener('storage', e => {
   if (e.key === KEY && e.newValue) { try { S = fill(JSON.parse(e.newValue)); DV++; render(); pushLock(); } catch (err) {} }
